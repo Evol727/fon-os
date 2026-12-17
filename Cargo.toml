@@ -1,0 +1,13 @@
+[package]
+name = "fon"
+version = "0.1.0-alpha.1"
+edition = "2024"
+rust-version = "1.85"
+description = "Fork a coding workspace, test alternatives and apply the patch you choose"
+repository = "https://github.com/Evol727/fon-os"
+readme = "README.md"
+license = "Apache-2.0"
+publish = false
+
+[profile.release]
+strip = true

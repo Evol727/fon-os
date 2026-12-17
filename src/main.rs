@@ -1,0 +1,215 @@
+#![forbid(unsafe_code)]
+
+mod compare;
+mod demo;
+mod git;
+mod workspace;
+
+use std::{env, io::Write, path::Path, process::ExitCode, sync::OnceLock};
+use workspace::Task;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn tr<'a>(en: &'a str, zh: &'a str) -> &'a str {
+    static CHINESE: OnceLock<bool> = OnceLock::new();
+    if *CHINESE.get_or_init(|| {
+        ["FON_LANG", "LC_ALL", "LC_MESSAGES", "LANG"]
+            .iter()
+            .find_map(|key| env::var(key).ok().filter(|s| !s.is_empty()))
+            .is_some_and(|lang| lang.to_ascii_lowercase().starts_with("zh"))
+    }) {
+        zh
+    } else {
+        en
+    }
+}
+
+fn help() {
+    println!(
+        "{}",
+        tr(
+            "Fon · Try changes in local Git workspaces
+
+  fon demo [--choose]              Try two edits in a temporary project
+  fon new A                        Copy the current clean commit
+  fon run A -- COMMAND [ARGS...]   Run a trusted program in A
+  fon fork A B                     Copy A including in-progress changes
+  fon list [--json]                List workspaces and base commits
+  fon path A                       Print A's absolute working directory
+  fon compare [--json] A B [C ...] [-- COMMAND ...]
+                                   Compare size and optional check results
+  fon diff A [B]                   Show base → A or A → B
+  fon apply A [--check]            Apply without staging, or only check
+  fon discard A                    Move A into .fon/archive, keeping files
+
+Run from your project root. Programs retain your system and network access.
+Use trusted code only. Set FON_LANG=zh for Chinese.",
+            "Fon · 在 Git 项目副本里试验
+
+  fon demo [--choose]              在临时项目体验，可自己选 A 或 B
+  fon new A                        从当前干净的 Git 提交创建副本 A
+  fon run A -- 程序 [参数...]      在 A 里运行可信程序
+  fon fork A B                     把 A 当前的文件改动带到副本 B
+  fon list [--json]                列出副本、路径和起点
+  fon path A                       输出 A 的绝对路径
+  fon compare [--json] A B [C ...] [-- 程序 参数...]
+                                   比较改动量，可附加同一条测试命令
+  fon diff A [B]                   看起点到 A，或者 A 到 B 的差异
+  fon apply A [--check]            写回原项目，加 --check 只检查
+  fon discard A                    移入 .fon/archive，保留文件
+
+请在 Git 项目根目录运行。程序仍可访问宿主系统和网络，只运行可信代码。"
+        )
+    );
+}
+
+fn directory(path: &Path) -> Result<()> {
+    let m = path.symlink_metadata()?;
+    if !m.file_type().is_dir() {
+        return Err(format!(
+            "{} {}",
+            tr("Expected a directory, not a link:", "目录异常或为链接。"),
+            path.display()
+        )
+        .into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if m.file_attributes() & 0x400 != 0 {
+            return Err(tr("Reparse points are unsupported.", "不支持重解析点目录。").into());
+        }
+    }
+    Ok(())
+}
+
+fn list(root: &Path, json: bool) -> Result<()> {
+    let tasks = Task::list(root)?;
+    if json {
+        print!("[");
+        for (i, (name, t)) in tasks.iter().enumerate() {
+            if i > 0 {
+                print!(",");
+            }
+            // Only validated names and hexadecimal IDs are interpolated here.
+            print!(
+                r#"{{"name":"{name}","base":"{}","path":".fon/tasks/{name}/work"}}"#,
+                t.base
+            );
+        }
+        println!("]");
+    } else {
+        if tasks.is_empty() {
+            println!(
+                "{}",
+                tr(
+                    "No workspaces. Try 'fon new A'.",
+                    "还没有副本。用 fon new A 创建。"
+                )
+            );
+        }
+        for (name, t) in tasks {
+            println!("{name:16}  {}  {}", &t.base[..8], t.work().display());
+        }
+    }
+    Ok(())
+}
+
+fn run() -> Result<u8> {
+    let root = env::current_dir()?;
+    let args = env::args_os()
+        .skip(1)
+        .map(|s| s.into_string().map_err(|_| "Expected UTF-8 arguments"))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
+        [] | ["--help" | "-h" | "help"] | [_, "--help"] => help(),
+        ["--version" | "-V"] => println!("fon {}", env!("CARGO_PKG_VERSION")),
+        ["demo"] | ["demo", "--choose"] => demo::show(args.len() == 2)?,
+        ["new", name] => println!(
+            "{} {name}  {}",
+            tr("Created", "已创建"),
+            Task::create(&root, name, None)?.work().display()
+        ),
+        ["fork", from, to] => {
+            let parent = Task::open(&root, from)?;
+            println!(
+                "{from} → {to}  {}",
+                Task::create(&root, to, Some(&parent))?.work().display()
+            );
+        }
+        ["list"] | ["list", "--json"] => list(&root, args.len() == 2)?,
+        ["path", name] => println!("{}", Task::open(&root, name)?.work().display()),
+        ["compare", rest @ ..] => {
+            let checks = compare::compare(&root, rest)?;
+            return Ok(u8::from(checks.into_iter().flatten().any(|code| code != 0)));
+        }
+        ["diff", name] | ["diff", name, _] => {
+            let left = Task::open(&root, name)?;
+            let right = args.get(2).map(|n| Task::open(&root, n)).transpose()?;
+            let patch = left.patch(right.as_ref())?;
+            if patch.is_empty() {
+                eprintln!("{}", tr("No differences.", "没有差异。"));
+            } else {
+                std::io::stdout().lock().write_all(&patch)?;
+            }
+        }
+        ["run", name, "--", argv @ ..] if !argv.is_empty() => {
+            let task = Task::open(&root, name)?;
+            eprintln!(
+                "{name} · {}",
+                tr(
+                    "Running with your host permissions.",
+                    "程序仍可访问宿主系统。"
+                )
+            );
+            let status = compare::program(&task, name, argv)
+                .status()
+                .map_err(|e| format!("{}: {e}", argv[0]))?;
+            return Ok(status
+                .code()
+                .and_then(|v| u8::try_from(v).ok())
+                .unwrap_or(1));
+        }
+        ["apply", name] | ["apply", name, "--check"] => {
+            let check = args.len() == 3;
+            Task::open(&root, name)?.apply(&root, check)?;
+            println!(
+                "{}",
+                if check {
+                    tr(
+                        "Patch applies. Original unchanged.",
+                        "检查通过，原项目未修改。",
+                    )
+                } else {
+                    tr(
+                        "Applied. Review with 'git status' and 'git diff'. Nothing was staged or committed.",
+                        "已写回。请用 git status 和 git diff 检查，尚未暂存或提交。",
+                    )
+                }
+            );
+        }
+        ["discard", name] => {
+            let dest = Task::open(&root, name)?.archive(&root, name)?;
+            println!("{} {}", tr("Archived in", "已归档到"), dest.display());
+        }
+        _ => {
+            return Err(tr(
+                "Invalid arguments. Run 'fon --help'.",
+                "命令格式不对，请运行 fon --help。",
+            )
+            .into());
+        }
+    }
+    Ok(0)
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(code) => ExitCode::from(code),
+        Err(err) => {
+            eprintln!("Fon · {err}");
+            ExitCode::FAILURE
+        }
+    }
+}

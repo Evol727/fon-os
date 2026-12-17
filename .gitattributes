@@ -1,0 +1,8 @@
+* text=auto
+*.cmd text eol=crlf
+*.toml text eol=lf
+*.lock text eol=lf
+*.yml text eol=lf
+*.svg text eol=lf
+*.rs text eol=lf
+*.md text eol=lf
