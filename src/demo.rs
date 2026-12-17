@@ -1,13 +1,46 @@
 use super::{Result, Task, compare, git, tr};
 use std::{
-    fs,
+    fs, io,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub fn show(interactive: bool) -> Result<()> {
+pub(crate) fn create_temp_project(name: &str) -> Result<PathBuf> {
     let id = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    let root = std::env::temp_dir().join(format!("fon-demo-{id}"));
-    fs::create_dir(&root)?;
+    let base = std::env::temp_dir().join(format!("fon-{name}-{id}"));
+    Ok(reserve_dir(&base)?)
+}
+
+// Concurrent demos can see the same clock tick. Only use a directory we created.
+fn reserve_dir(base: &Path) -> io::Result<PathBuf> {
+    let mut root = base.to_owned();
+    let mut suffix = 0;
+    loop {
+        match fs::create_dir(&root) {
+            Ok(()) => return Ok(root),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && suffix < 100 => {
+                suffix += 1;
+                root = base.with_extension(suffix.to_string());
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+#[test]
+fn simultaneous_demos_keep_separate_projects() {
+    let parent = create_temp_project("test").unwrap();
+    let base = parent.join("fon-shipping-123");
+    let first = reserve_dir(&base).unwrap();
+    let second = reserve_dir(&base).unwrap();
+    assert_ne!(first, second);
+    fs::remove_dir(first).unwrap();
+    fs::remove_dir(second).unwrap();
+    fs::remove_dir(parent).unwrap();
+}
+
+pub fn show(interactive: bool) -> Result<()> {
+    let root = create_temp_project("demo")?;
     println!(
         "Fon  /  {}\n{}\n",
         tr("Two attempts, one patch", "两种方案，选一份改动"),

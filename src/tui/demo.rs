@@ -1,9 +1,5 @@
 use crate::{Result, Task, git};
-use std::{
-    fs,
-    path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{fs, path::PathBuf};
 
 // Keep the downloadable demo usable with only Git. This checks two literal
 // source fragments, so the dashboard labels it separately from compiled tests.
@@ -36,9 +32,7 @@ pub fn command(root: &std::path::Path) -> &'static [&'static str] {
 // Both attempts start at the same revision. A fixes the price, B fixes the
 // inclusive comparison too. Only the bundled example runs a command by default.
 pub fn create() -> Result<PathBuf> {
-    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    let root = std::env::temp_dir().join(format!("fon-shipping-{stamp}"));
-    fs::create_dir(&root)?;
+    let root = crate::demo::create_temp_project("shipping")?;
     fs::create_dir(root.join("src"))?;
     fs::write(
         root.join("Cargo.toml"),
