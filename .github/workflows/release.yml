@@ -1,0 +1,82 @@
+name: Release packages
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            package: windows-x86_64.zip
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            package: linux-x86_64.tar.gz
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+      TARGET: ${{ matrix.target }}
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo build --locked --release --target ${{ matrix.target }}
+      - run: cargo test --locked --release --target ${{ matrix.target }}
+      - name: Check and package Windows binary
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = "target/$env:TARGET/release/fon.exe"
+          if ((& $exe --version) -ne "fon $($env:TAG.Substring(1))" -or !$env:TAG.StartsWith('v')) {
+            throw 'Tag must match the Cargo version'
+          }
+          & $exe demo
+          if ($LASTEXITCODE -ne 0) { throw 'Demo failed' }
+          Compress-Archive -LiteralPath $exe,'demo.cmd','README.md','README.zh-CN.md','CHANGELOG.md','LICENSE' -DestinationPath "fon-$env:TAG-windows-x86_64.zip"
+      - name: Check and package Linux binary
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cp "target/$TARGET/release/fon" ./fon
+          test "$TAG" = "v$(./fon --version | cut -d' ' -f2)"
+          ./fon demo
+          tar -czf "fon-$TAG-linux-x86_64.tar.gz" fon README.md README.zh-CN.md CHANGELOG.md LICENSE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fon-${{ matrix.target }}
+          path: fon-${{ env.TAG }}-${{ matrix.package }}
+          if-no-files-found: error
+          retention-days: 3
+
+  attach:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fon-*
+          merge-multiple: true
+          path: packages
+      - name: Attach both archives and their checksums to the published release
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          win="fon-$TAG-windows-x86_64.zip"
+          linux="fon-$TAG-linux-x86_64.tar.gz"
+          sha256sum "$win" "$linux" > SHA256SUMS
+          gh release upload "$TAG" "$win" "$linux" SHA256SUMS --repo "$GITHUB_REPOSITORY"
