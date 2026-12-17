@@ -3,6 +3,7 @@
 mod compare;
 mod demo;
 mod git;
+mod tui;
 mod workspace;
 
 use std::{env, io::Write, path::Path, process::ExitCode, sync::OnceLock};
@@ -30,6 +31,8 @@ fn help() {
         tr(
             "Fon · Try changes in local Git workspaces
 
+  fon tui [-- COMMAND ...]         Review workspaces and optional check results
+  fon tui --demo                    Open the interactive shipping example
   fon demo [--choose]              Try two edits in a temporary project
   fon new A                        Copy the current clean commit
   fon run A -- COMMAND [ARGS...]   Run a trusted program in A
@@ -46,6 +49,8 @@ Run from your project root. Programs retain your system and network access.
 Use trusted code only. Set FON_LANG=zh for Chinese.",
             "Fon · 在 Git 项目副本里试验
 
+  fon tui [-- 程序 参数...]         打开工作区面板，可附加测试命令
+  fon tui --demo                    打开包邮规则的交互演示
   fon demo [--choose]              在临时项目体验，可自己选 A 或 B
   fon new A                        从当前干净的 Git 提交创建副本 A
   fon run A -- 程序 [参数...]      在 A 里运行可信程序
@@ -125,6 +130,9 @@ fn run() -> Result<u8> {
     match args.as_slice() {
         [] | ["--help" | "-h" | "help"] | [_, "--help"] => help(),
         ["--version" | "-V"] => println!("fon {}", env!("CARGO_PKG_VERSION")),
+        ["tui"] => tui::run(&root, false, &[])?,
+        ["tui", "--demo"] => tui::run(&root, true, &[])?,
+        ["tui", "--", cmd @ ..] if !cmd.is_empty() => tui::run(&root, false, cmd)?,
         ["demo"] | ["demo", "--choose"] => demo::show(args.len() == 2)?,
         ["new", name] => println!(
             "{} {name}  {}",

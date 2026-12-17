@@ -1,38 +1,42 @@
 # Fon OS
 
-**从一半的工作分出两个方案，用同一条命令测试，自己选择要留下的改动。**
+**让编程助手从同一份代码试两种改法，跑同一组测试，由你选择写回哪一份。**
 
-[English](README.md) · [下载预览版](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.1) · [版本记录](CHANGELOG.md)
+[English](README.md) · [Windows x64 下载](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.2/fon-v0.1.0-alpha.2-windows-x86_64.zip) · [Linux x64 下载](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.2/fon-v0.1.0-alpha.2-linux-x86_64.tar.gz) · [预览版 v0.1.0-alpha.2](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.2)
 
-Fon 是用 Rust 写的本地命令行工具。它给编程助手一份独立的 Git 项目副本。做到一半，想试另一个办法，随时可以把当前文件复制到 B，保留 A 继续比较。无需先提交 A。
+![两个包邮方案的代码差异和测试结果](docs/tui.zh-CN.png)
 
-比如商店规定满 50 元包邮，程序以分为单位计价。下面这次测试中，A 漏掉了刚好 50 元的订单。B 只改了一行，测试就通过了。
+**满 50 元包邮，刚好 50 元算不算？** A 改了金额，却还在用 `>`。B 把它改成 `>=`。左边那条 50.00 元的测试就能看出区别。
 
-```console
-$ fon compare A B -- cargo test --quiet
-...
-WORKSPACE   CHECK       FILES    ADDED  REMOVED
-A           FAIL (101)      0        0        0
-B           PASS            1        1        1
+## 打开可视化终端
 
-$ fon diff A B
-...
--    cents > 5000
-+    cents >= 5000
-```
+1. 装好 Git，下载并解压对应平台的程序包。无需 AI 账号。
+2. Windows 双击 **`tui.cmd`**。Linux 在解压目录运行 `FON_LANG=zh ./fon tui --demo`。
+3. 按 ↑ 选 A，再按 Tab 看[失败日志](docs/tui-log.zh-CN.png)。按 ↓ 回到 B，按 Tab 查看修复。按 Enter 再按 Y，只会把修改写入临时示例项目。
+
+有 Cargo 时，程序会离线运行三项 Rust 测试。没有 Cargo 时，界面会标注“仅检查源码文本”，用 Git 匹配两处代码，不编译执行。退出后可以在终端查看临时目录路径。
 
 > [!IMPORTANT]
 > **当前没有安全沙箱。** Fon 把工作目录分开。运行的程序仍然拥有你的权限，可以读环境变量、访问原项目和网络。只在可信项目里运行可信程序。
 
-## 第一次试用
+| 按键 | 操作 |
+| --- | --- |
+| ↑ / ↓、Tab | 选择副本、切换代码差异和测试输出 |
+| ← / →、PgUp / PgDn | 按行或翻页查看 |
+| N、F | 新建副本、从当前副本分叉 |
+| R、T | 重新读取文件并清除旧结果、重新运行所有检查 |
+| Enter、Y | 打开写回提示，再按 Y 才会写回。其他键取消 |
+| ?、Q | 帮助、退出 |
 
-1. 准备好 Git，下载 [Windows x64 压缩包](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.1/fon-v0.1.0-alpha.1-windows-x86_64.zip) 并完整解压。无需安装 Rust。
-2. 双击 `demo.cmd`。程序会在系统临时目录新建一个小项目，使用预设改动，执行真实的 Git 检查。无需 AI 账号。
-3. 看表格中的 FAIL（失败）和 PASS（通过）。输入 A 或 B 并按回车，选中的修改只会写回这个示例项目。直接按回车就保持原样。
+查看自己的项目时，在项目根目录运行新编译的 `fon tui`。附上命令，例如 `fon tui -- cargo test`，会在每份副本中依次执行。界面显示上次读取的文件，外部修改后按 R 刷新。已查看的副本改动有变化、原项目有待提交内容时，Fon 会拒绝写回。
 
-演示结束后，窗口里的路径可以用来查看文件。每次运行会留下一个独立的临时目录。
+程序输出和错误各最多保留 64 KiB。退出时只会停止直接启动的检查进程。超过 512 KiB 或两万行的补丁请用 `fon diff` 单独审阅。
 
-Linux x64 用户可以解压 [Linux 版](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.1/fon-v0.1.0-alpha.1-linux-x86_64.tar.gz)，在解压目录运行 `FON_LANG=zh ./fon demo --choose`。
+喜欢简单的文字演示，也可以双击 `demo.cmd` 或运行 `fon demo --choose`。
+
+## 下一步想试什么？
+
+我们正在考虑给工作区加上能命名的检查点，让你随时回到某一步的文件状态。这个功能仍在构想中。[欢迎分享你最希望在哪一步存档](https://github.com/Evol727/fon-os/issues)。
 
 ## 第一次用自己的项目
 
@@ -89,9 +93,10 @@ B 已带上 A 的改动。打开 B 的目录，试另一种修改。回到原项
 .\demo.cmd
 ```
 
-`dev.cmd` 优先使用项目内已有的 Rust 工具，也可以调用系统 Cargo。项目没有第三方 Rust 依赖。
+`dev.cmd` 优先使用项目内已有的 Rust 工具，也可以调用系统 Cargo。终端界面使用 Ratatui 排版，用 Crossterm 读取按键。首次编译需要下载依赖。
 
 - [main.rs](src/main.rs) 接收命令并显示结果。
+- [tui](src/tui) 处理按键、运行检查和绘制终端面板。
 - [workspace.rs](src/workspace.rs) 管理副本的创建、分叉和写回。
 - [compare.rs](src/compare.rs) 对各方案执行相同的检查并汇总结果。
 - [git.rs](src/git.rs) 生成和应用补丁。

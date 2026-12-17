@@ -2,33 +2,49 @@
 
 **Fork an unfinished coding task. Test both versions. Keep the patch you choose.**
 
-[简体中文](README.zh-CN.md) · [Download the preview](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.1) · [Changelog](CHANGELOG.md)
+[简体中文](README.zh-CN.md) · [Windows x64](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.2/fon-v0.1.0-alpha.2-windows-x86_64.zip) · [Linux x64](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.2/fon-v0.1.0-alpha.2-linux-x86_64.tar.gz) · [v0.1.0-alpha.2](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.2)
 
-Fon is a small Rust CLI for local Git projects. Give a coding agent a separate directory, fork its changes before it commits, and run the same check in each copy. You decide what goes back into your project.
+Fon gives each coding attempt a separate local Git workspace. Fork an agent’s edits before it commits, compare the results in your terminal and decide what goes back into your project.
 
-```console
-$ fon compare A B -- cargo test --quiet
-...
-WORKSPACE   CHECK       FILES    ADDED  REMOVED
-A           FAIL (101)      0        0        0
-B           PASS            1        1        1
+![Fon showing two attempts at the same shipping rule, three test results and the selected patch](docs/tui.png)
 
-$ fon diff A B
-...
--    cents > 5000
-+    cents >= 5000
-```
+**What happens at exactly 50.00?** A lowers the free shipping threshold but still compares with `>`. B changes it to `>=`. The middle test catches the difference.
 
-Here the test covers free shipping on an order of exactly 5,000 cents. Only B includes the boundary. Review the patch before you apply it.
+## Try the dashboard
+
+Install Git, extract the archive for your platform and open a terminal in the extracted folder. No AI account needed.
+
+| Platform | Launch |
+| --- | --- |
+| Windows PowerShell | `.\fon.exe tui --demo` or double-click `tui.cmd` for Chinese |
+| Linux | `./fon tui --demo` |
+
+The demo creates a temporary project. With Cargo available, it runs three offline Rust tests in each copy. Without Cargo, it uses Git to check two literal source fragments and labels the result **Source check only**. The terminal prints the demo folder on exit.
+
+Select A with ↑ and press Tab to inspect its output. Switch to B and press Tab again to see the fix. Enter opens a confirmation prompt. Only Y writes the patch into the temporary project.
+
+| Keys | Action |
+| --- | --- |
+| ↑ / ↓ · Tab | Select a workspace and switch between diff and check output |
+| ← / → · PgUp / PgDn | Scroll by line or page |
+| N · F | Create a workspace or fork the selected one |
+| R · T | Reload files and clear old results, or rerun all checks |
+| ? · Q | Help or quit |
 
 > [!IMPORTANT]
-> Only run trusted programs and repositories. Fon separates working files. Commands keep your user permissions, environment and network access, including access to the original project. **There is no security sandbox.**
+> Run trusted programs and repositories only. Commands retain your user permissions, environment and network access, including access to the original project. **There is no security sandbox.**
 
-## Try it without an AI account
+## Open your own project
 
-Install Git and extract the [Windows x64 ZIP](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.1/fon-v0.1.0-alpha.1-windows-x86_64.zip) or [Linux x64 archive](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.1/fon-v0.1.0-alpha.1-linux-x86_64.tar.gz). From the extracted folder, run `.\fon.exe demo --choose` in PowerShell or `./fon demo --choose` on Linux. Windows users can also double-click `demo.cmd` for Chinese instructions.
+Put `fon` on your PATH and start at the root of a clean, committed Git repository. Run `fon tui` to browse workspaces or press N to create your first one. Use `fon tui -- cargo test` to run the same command in each copy. You can substitute another non-interactive check.
 
-The demo creates a temporary Git project, makes two preset edits, and checks whether debug mode is off using real Git commands. Choose A, B, or press Enter to keep the original. The printed folder stays available for inspection. Release archives include the program and docs. Building from source requires Rust.
+The view reflects the last refresh. Checks run sequentially and retain up to 64 KiB per output stream in memory. Exiting stops the direct child only. Review large patches (over 512 KiB or 20,000 lines) separately with `fon diff`. If the patch changes after review, Fon stops the write.
+
+For the simpler Git-only example, run `fon demo --choose`.
+
+## What would you want to rewind?
+
+We’re exploring named checkpoints so you could return to an earlier file state within a single attempt. [Tell us where you’d want to save a checkpoint](https://github.com/Evol727/fon-os/issues). This is an idea for a future release.
 
 ## Use your own agent
 
@@ -79,7 +95,7 @@ fon compare --json A B -- cargo test
 
 ## Build and contribute
 
-Git and Rust 1.85+ are required. Fon has no third-party Rust dependencies.
+Git and Rust 1.85+ are required. The dashboard uses Ratatui for layout and Crossterm for terminal input. Cargo downloads dependencies on the first build.
 
 ```sh
 cargo build --release --locked

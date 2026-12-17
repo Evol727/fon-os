@@ -155,6 +155,21 @@ impl Task {
 
     pub fn apply(&self, root: &Path, check_only: bool) -> Result<()> {
         let patch = self.patch(None)?;
+        self.apply_patch(root, &patch, check_only)
+    }
+
+    pub fn apply_reviewed(&self, root: &Path, reviewed: &[u8]) -> Result<()> {
+        if self.patch(None)? != reviewed {
+            return Err(tr(
+                "Workspace changed. Refresh and review again.",
+                "副本已变化，请刷新后重新检查。",
+            )
+            .into());
+        }
+        self.apply_patch(root, reviewed, false)
+    }
+
+    fn apply_patch(&self, root: &Path, patch: &[u8], check_only: bool) -> Result<()> {
         if patch.is_empty() {
             return Err(tr("No changes to apply.", "没有需要写回的改动。").into());
         }
@@ -165,9 +180,9 @@ impl Task {
             )
             .into());
         }
-        git::apply(root, &patch, true)?;
+        git::apply(root, patch, true)?;
         if !check_only {
-            git::apply(root, &patch, false)?;
+            git::apply(root, patch, false)?;
         }
         Ok(())
     }
