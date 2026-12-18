@@ -3,7 +3,7 @@ use super::{
     project, session, tr,
     view::{ACTIVE, BG, BLUE, DIM, GOLD, INK, MINT, PANEL, at, clip, fill, safe, tail},
 };
-use crate::{Result, git, settings};
+use crate::{Result, git, sandbox::Policy, settings};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::{
     Frame,
@@ -83,6 +83,7 @@ enum Choice {
 
 struct Home {
     cwd: PathBuf,
+    policy: Policy,
     recent: Recent,
     page: Page,
     index: usize,
@@ -120,6 +121,11 @@ impl Home {
         self.notice.clear();
         if key == F(2) {
             self.notice = settings::toggle_language();
+            return Ok(None);
+        }
+        if key == F(3) {
+            self.policy.enable()?;
+            self.notice = self.policy.label();
             return Ok(None);
         }
         if let Page::Input(value) = &mut self.page {
@@ -247,7 +253,12 @@ impl Home {
             1,
             Line::from(vec![
                 " FON OS ".bg(MINT).fg(BG).bold(),
-                tr("   /   Save Point", "   /   存档点").fg(INK).bold(),
+                match self.policy {
+                    Policy::Host => tr("   /   Home", "   /   首页"),
+                    Policy::Sandbox(_) => tr("   /   Sandbox", "   /   离线沙箱"),
+                }
+                .fg(INK)
+                .bold(),
                 if width >= 58 {
                     format!("    v{}", env!("CARGO_PKG_VERSION")).fg(DIM)
                 } else {
@@ -320,10 +331,14 @@ impl Home {
                     f,
                     inside,
                     3,
-                    Line::from(tr(
-                        "Choose a trusted Git project or start with the demo.",
-                        "选择可信的 Git 项目，第一次使用可以先试演示。",
-                    ))
+                    Line::from(match self.policy {
+                        Policy::Host => tr(
+                            "Trusted projects only. F3  Enable offline sandbox",
+                            "请选择可信项目。按 F3 开启本次会话的离线沙箱。",
+                        )
+                        .into(),
+                        Policy::Sandbox(_) => self.policy.label(),
+                    })
                     .fg(DIM),
                 );
                 at(
@@ -515,9 +530,10 @@ impl Home {
     }
 }
 
-pub fn home(cwd: &Path, folder: Option<&str>) -> Result<()> {
+pub fn home(cwd: &Path, folder: Option<&str>, policy: Policy) -> Result<()> {
     let mut ui = Home {
         cwd: cwd.to_owned(),
+        policy,
         recent: Recent::read(settings::state_dir().map(|dir| dir.join("recent.txt"))),
         page: Page::Start,
         index: 0,
@@ -532,10 +548,10 @@ pub fn home(cwd: &Path, folder: Option<&str>) -> Result<()> {
         };
         let result = match choice {
             Choice::Exit => return Ok(()),
-            Choice::Demo => project(cwd, true, &[], true),
+            Choice::Demo => project(cwd, true, &[], true, &mut ui.policy),
             Choice::Open(path) => git::head(&path).and_then(|_| {
                 ui.recent.remember(&path);
-                project(&path, false, &[], true)
+                project(&path, false, &[], true, &mut ui.policy)
             }),
         };
         ui.start();
@@ -560,6 +576,7 @@ mod tests {
         let file = Some(root.join("state/recent.txt"));
         let mut ui = Home {
             cwd: root.clone(),
+            policy: Policy::Host,
             recent: Recent::read(file.clone()),
             page: Page::Start,
             index: 0,
@@ -571,11 +588,21 @@ mod tests {
         for label in [
             "FON OS",
             "F2",
+            "F3",
             "Language / 语言",
             tr("切换到简体中文", "Switch to English"),
         ] {
             assert!(screen.contains(label), "Missing {label}: {screen}");
         }
+        ui.key(KeyCode::F(3)).unwrap();
+        ui.key(KeyCode::F(3)).unwrap();
+        assert!(matches!(ui.policy, Policy::Sandbox(_)));
+        ui.policy = Policy::parse(&["--sandbox", "--timeout", "45", "home"])
+            .unwrap()
+            .0;
+        ui.key(KeyCode::F(3)).unwrap();
+        terminal.draw(|f| ui.draw(f)).unwrap();
+        assert!(format!("{}", terminal.backend()).contains("45s"));
         ui.key(KeyCode::Enter).unwrap();
         ui.key(KeyCode::Down).unwrap();
         assert!(

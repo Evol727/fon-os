@@ -1,7 +1,7 @@
 @echo off
 setlocal
 chcp 65001 >nul
-title Fon OS - Save Point
+title Fon OS
 cd /d "%~dp0"
 if not defined FON_DEFAULT_LANG set "FON_DEFAULT_LANG=zh"
 if exist "%~dp0.tools\cargo\bin\cargo.exe" (

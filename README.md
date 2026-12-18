@@ -1,10 +1,10 @@
 # Fon OS
 
-**Save your work before an AI edit. Restore it into a new copy without losing the current attempt.**
+**Save before an AI edit. Run offline checks in a sandbox. Restore a new copy without losing your work.**
 
-[简体中文](README.zh-CN.md) · [Windows x64](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.3/fon-v0.1.0-alpha.3-windows-x86_64.zip) · [Linux x64](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.3/fon-v0.1.0-alpha.3-linux-x86_64.tar.gz) · [Release notes](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.3) · [Feedback](https://github.com/Evol727/fon-os/issues)
+[简体中文](README.zh-CN.md) · [Windows x64](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.4/fon-v0.1.0-alpha.4-windows-x86_64.zip) · [Linux x64](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.4/fon-v0.1.0-alpha.4-linux-x86_64.tar.gz) · [Release notes](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.4) · [Feedback](https://github.com/Evol727/fon-os/issues)
 
-**v0.1.0-alpha.3 · Save Point** is a preview for Windows and Linux. [Verify your download with SHA-256](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.3/SHA256SUMS).
+**v0.1.0-alpha.4 · Offline Sandbox** is a preview for Windows and Linux. [Verify your download with SHA-256](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.4/SHA256SUMS).
 
 ## Try it without an AI account
 
@@ -30,7 +30,27 @@ Press **A**, select Codex, Claude Code, Gemini CLI, OpenCode or a custom executa
 ![Local assistant picker with available tools](docs/agents.png)
 
 > [!IMPORTANT]
-> Run trusted programs and repositories only. Commands retain your user permissions, environment and network access, including access to the original project. **There is no security sandbox.** A save cannot undo external actions.
+> **Commands use host permissions by default.** They can access your environment, original project and network. Press **F3** on Home or in a workspace to enable the offline sandbox before running a tool. A save cannot undo external actions.
+
+## Offline sandbox
+
+Press **F3** on Home before starting the demo or a tool. Isolation stays on until Fon exits. The header shows the time limit. To protect checks that start immediately, prefix the command with `--sandbox` or set `FON_SANDBOX=1` before launching Fon.
+
+```sh
+fon --sandbox home
+fon --sandbox --timeout 60 run A -- sh -c 'echo hello > result.txt'
+fon --sandbox compare --json A B -- grep hello result.txt
+```
+
+- Linux requires bubblewrap (`sudo apt install bubblewrap` on Ubuntu) and user namespaces. System programs are mounted read-only. Tools work in `/work` with private storage in `/tmp`.
+- Windows requires a user account that can create AppContainer profiles. Fon uses a fresh AppContainer and a job object with each launch. Choose an accessible `.exe`, for example `fon --sandbox run A -- cmd.exe /d /c "echo hello>result.txt"`. Fon grants access only to scratch folders and leaves installation permissions alone.
+- Windows PowerShell can report `C:\` as its location in an AppContainer. Use `[Environment]::CurrentDirectory` for the process working directory and `[IO.File]::ReadAllText('filename')` to read a file relative to it.
+- Isolation covers `run`, `agent`, `compare`, dashboard checks and assistant launches. Setup failures stop execution. Tools run offline with closed stdin and a minimal environment including `FON_TASK`, `FON_BASE` and, for assistants, `FON_SAVE`. Tools requiring login, interactive input, network or host caches may fail.
+- Each command gets a temporary checkout. Fon imports a patch into the selected copy only after a successful exit and validation. Failure, cancellation, links, reserved paths or a conflicting workspace edit stop import. Applying changes to the original is separate.
+- **Protected paths** include `.env`, `.env.*`, `.ssh`, `.aws`, `.npmrc`, credential files and common key extensions such as `.pem`, `.key` and `.pfx`, even when tracked. See the [case-insensitive name rules](https://github.com/Evol727/fon-os/blob/v0.1.0-alpha.4/src/protection.rs). The checkout also excludes `.git` and new ignored files. Returning protected files or changing any `.gitignore` or `.gitattributes` rejects the entire patch. Git filter attributes and rule files totaling over 8 MiB are unsupported.
+- **Each sandbox command gets 300 seconds** from launch. Use `--timeout 60` before the subcommand to enable isolation and set a limit, or set `FON_TIMEOUT_SECS` for sandbox sessions. Values must be whole seconds from 1 to 86400. The flag takes precedence. Timeout stops the command, discards edits and returns 124. Comparisons record 124 for that row and continue. Host commands and Git preparation are outside this timer.
+- Protection matches names only. Secrets embedded in other files or passed as arguments can still reach a command. Local copies, saves and diffs can contain sensitive files. Keep credentials out of the project. Abruptly killing Fon may leave a temporary checkout on disk.
+- Use trusted repositories, Git configuration and system tools. Fon runs its own Git operations on the host. System resources accessible to applications may remain visible. There are no comprehensive CPU, memory or disk quotas. Sandbox output is text capped at 64 KiB per stream. The sandboxed demo checks source text only.
 
 ## Compare two fixes
 
@@ -47,6 +67,7 @@ Select A with ↑ and press Tab to inspect its output. Switch to B and press Tab
 | Keys | Action |
 | --- | --- |
 | F2 | Switch languages without leaving your current screen |
+| F3 | Enable the offline sandbox for the rest of the session |
 | ↑ / ↓ · Tab | Select a workspace and switch between diff and check output |
 | ← / → · PgUp / PgDn | Scroll by line or page |
 | N · F | Create a workspace or fork the selected one |
@@ -59,7 +80,7 @@ Select A with ↑ and press Tab to inspect its output. Switch to B and press Tab
 
 Put `fon` on your PATH and start at the root of a clean, committed Git repository. Run `fon tui` to browse workspaces or press N to create your first one. Use `fon tui -- cargo test` to run the same command in each copy. You can substitute another non-interactive check.
 
-The view reflects the last refresh. Checks run sequentially and retain up to 64 KiB per output stream in memory. Exiting stops the direct child only. Review large patches (over 512 KiB or 20,000 lines) separately with `fon diff`. If the patch changes after review, Fon stops the write.
+The view reflects the last refresh. Checks run sequentially and retain up to 64 KiB per output stream in memory. In host mode, exiting stops the direct child only. Review large patches (over 512 KiB or 20,000 lines) separately with `fon diff`. If the patch changes after review, Fon stops the write.
 
 For the simpler Git-only example, run `fon demo --choose`.
 
@@ -136,6 +157,7 @@ cargo run --locked -- demo
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+cargo test --locked --test cli -- --ignored sandbox_
 ```
 
 Run `fon --help` for the command summary. `fon lang` shows the active language. `fon lang en` or `fon lang zh` saves it in `language.txt` alongside the recent projects list. Setting `FON_LANG=en` or `FON_LANG=zh` overrides that choice at startup without changing the file. The Windows launch scripts default to Chinese on first use.

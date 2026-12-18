@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.0-alpha.4](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.4) · Offline Sandbox · 2026-12-18
+
+- Press F3 before a command, launch with `fon --sandbox home` or set `FON_SANDBOX=1` to use a temporary offline checkout. Windows uses AppContainer and a job object. Linux requires bubblewrap and user namespaces.
+- Exclude common credential paths, including tracked files, from the sandbox. Reject returned protected paths and changes to Git ignore or attribute rules. Check the workspace again before importing edits.
+- Limit each sandbox command to 300 seconds by default. Set `--timeout SECONDS` or `FON_TIMEOUT_SECS` to adjust it. A timeout discards edits and reports code 124.
+- Verify isolation, protected paths, timeouts and rollback in native Windows and Linux integration tests. Host mode remains the default for interactive and online assistants.
+
 ## [0.1.0-alpha.3](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.3) · Save Point · 2026-12-18
 
 - Press F2 or select **Language / 语言** on Home to switch between English and Simplified Chinese. Fon remembers the choice across launches. Use `fon lang en` or `fon lang zh` from the command line.

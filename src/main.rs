@@ -3,7 +3,10 @@
 mod agent;
 mod compare;
 mod demo;
+mod execution;
 mod git;
+mod protection;
+mod sandbox;
 mod save;
 mod settings;
 mod tui;
@@ -48,8 +51,12 @@ fn help() {
   fon apply A [--check]            Apply without staging, or only check
   fon discard A                    Move A into .fon/archive, keeping files
 
-Run from your project root. Programs retain your system and network access.
-Use trusted code only. FON_LANG overrides the saved language on startup.",
+Prefix a command with --sandbox for offline, non-interactive execution:
+  fon --sandbox [--timeout SECONDS] run A -- PROGRAM [ARGS...]
+Timeout per sandbox command: 300 s by default. FON_TIMEOUT_SECS accepts 1–86400.
+--timeout also enables the sandbox. Timeout discards edits and returns 124.
+Also works with agent, compare, home and tui. FON_SANDBOX=1 enables it too.
+Without a sandbox, programs have host permissions. FON_LANG overrides saved language.",
             "Fon · 在 Git 项目副本里试验
 
   fon home [目录]                  打开项目首页或指定的项目
@@ -73,8 +80,12 @@ Use trusted code only. FON_LANG overrides the saved language on startup.",
   fon apply A [--check]            写回原项目，加 --check 只检查
   fon discard A                    移入 .fon/archive，保留文件
 
-请在 Git 项目根目录运行。程序仍可访问宿主系统和网络，只运行可信代码。
-启动时 FON_LANG 环境变量优先于已保存的语言。"
+在子命令前加 --sandbox 即可使用离线、非交互式沙箱。
+  fon --sandbox [--timeout 秒数] run A -- 程序 [参数...]
+沙箱每条命令默认限时 300 秒。FON_TIMEOUT_SECS 可设为 1 到 86400。
+--timeout 也会开启沙箱。超时后放弃改动，返回 124。
+也适用于 agent、compare、home 和 tui。设置 FON_SANDBOX=1 同样可以开启。
+未开启时程序拥有宿主权限。FON_LANG 环境变量优先于已保存的语言。"
         )
     );
 }
@@ -138,12 +149,13 @@ fn run() -> Result<u8> {
         .map(|s| s.into_string().map_err(|_| "Expected UTF-8 arguments"))
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let args: Vec<_> = args.iter().map(String::as_str).collect();
-    match args.as_slice() {
+    let (policy, args) = sandbox::Policy::parse(&args)?;
+    match args {
         [] if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() => {
-            tui::home(&root, None)?
+            tui::home(&root, None, policy)?
         }
-        ["home"] => tui::home(&root, None)?,
-        ["home", folder] if *folder != "--help" => tui::home(&root, Some(folder))?,
+        ["home"] => tui::home(&root, None, policy)?,
+        ["home", folder] if *folder != "--help" => tui::home(&root, Some(folder), policy)?,
         [] | ["--help" | "-h" | "help"] | [_, "--help"] => help(),
         ["--version" | "-V"] => println!("fon {}", env!("CARGO_PKG_VERSION")),
         ["lang"] => println!("{}", tr("en", "zh")),
@@ -188,25 +200,25 @@ fn run() -> Result<u8> {
                 "Cannot find that CLI. Try 'fon agents'.",
                 "未找到该工具。请用 fon agents 检查。",
             ))?;
-            let (saved, mut cmd) =
+            let (saved, task, cmd) =
                 agent::prepare(&root, name, &path, args.get(4..).unwrap_or_default())?;
             eprintln!(
                 "{} {} · {} · {}",
                 tr("Saved", "已存档"),
                 saved.id,
                 path.display(),
-                tr("Runs with your permissions.", "程序具有你的系统权限。")
+                policy.label()
             );
-            let status = cmd.status()?;
+            let status = execution::status(policy, &task, cmd, false)?;
             return Ok(status
                 .code()
                 .and_then(|v| u8::try_from(v).ok())
                 .unwrap_or(1));
         }
-        ["tui"] => tui::run(&root, false, &[])?,
-        ["tui", "--demo"] => tui::run(&root, true, &[])?,
-        ["tui", "--", cmd @ ..] if !cmd.is_empty() => tui::run(&root, false, cmd)?,
-        ["demo"] | ["demo", "--choose"] => demo::show(args.len() == 2)?,
+        ["tui"] => tui::run(&root, false, &[], policy)?,
+        ["tui", "--demo"] => tui::run(&root, true, &[], policy)?,
+        ["tui", "--", cmd @ ..] if !cmd.is_empty() => tui::run(&root, false, cmd, policy)?,
+        ["demo"] | ["demo", "--choose"] => demo::show(args.len() == 2, policy)?,
         ["new", name] => println!(
             "{} {name}  {}",
             tr("Created", "已创建"),
@@ -222,7 +234,7 @@ fn run() -> Result<u8> {
         ["list"] | ["list", "--json"] => list(&root, args.len() == 2)?,
         ["path", name] => println!("{}", Task::open(&root, name)?.work().display()),
         ["compare", rest @ ..] => {
-            let checks = compare::compare(&root, rest)?;
+            let checks = compare::compare(&root, rest, policy)?;
             return Ok(u8::from(checks.into_iter().flatten().any(|code| code != 0)));
         }
         ["diff", name] | ["diff", name, _] => {
@@ -237,15 +249,9 @@ fn run() -> Result<u8> {
         }
         ["run", name, "--", argv @ ..] if !argv.is_empty() => {
             let task = Task::open(&root, name)?;
-            eprintln!(
-                "{name} · {}",
-                tr(
-                    "Running with your host permissions.",
-                    "程序仍可访问宿主系统。"
-                )
-            );
-            let status = compare::program(&task, name, argv)
-                .status()
+            eprintln!("{name} · {}", policy.label());
+            let cmd = execution::program(&task, name, argv);
+            let status = execution::status(policy, &task, cmd, false)
                 .map_err(|e| format!("{}: {e}", argv[0]))?;
             return Ok(status
                 .code()

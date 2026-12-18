@@ -28,15 +28,23 @@ pub(super) fn cycle(index: &mut usize, count: usize, key: KeyCode) {
     }
 }
 
-pub(super) fn launch(root: &Path, name: &str, path: &Path) -> Result<String> {
-    let (save, mut cmd) = agent::prepare(root, name, path, &[])?;
+pub(super) fn launch(
+    root: &Path,
+    name: &str,
+    path: &Path,
+    policy: super::Policy,
+) -> Result<String> {
+    let (save, task, cmd) = agent::prepare(root, name, path, &[])?;
     println!(
         "{} {}   /   {name}   /   {}",
         tr("Saved", "已自动存档"),
         save.id,
         path.display()
     );
-    let status = cmd.status()?;
+    let status = crate::execution::status(policy, &task, cmd, false)?;
+    if matches!(status, crate::execution::Outcome::TimedOut(_)) {
+        return Ok(format!("{status}  #{}", save.id));
+    }
     let msg = if status.success() {
         tr(
             "Assistant finished. Review edits or press L to recover.",

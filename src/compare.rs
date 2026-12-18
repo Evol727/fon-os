@@ -1,14 +1,6 @@
-use crate::{Result, Task, git, tr};
+use crate::{Result, Task, execution, git, sandbox::Policy, tr};
 use std::path::Path;
-use std::process::{Command, Stdio};
-
-pub fn program(task: &Task, name: &str, argv: &[&str]) -> Command {
-    let mut cmd = git::in_dir(argv[0], &task.work());
-    cmd.args(&argv[1..])
-        .env("FON_TASK", name)
-        .env("FON_BASE", &task.base);
-    cmd
-}
+use std::process::Stdio;
 
 struct Row<'a> {
     name: &'a str,
@@ -16,7 +8,7 @@ struct Row<'a> {
     status: Option<i32>,
 }
 
-pub fn compare(root: &Path, args: &[&str]) -> Result<Vec<Option<i32>>> {
+pub fn compare(root: &Path, args: &[&str], policy: Policy) -> Result<Vec<Option<i32>>> {
     let (json, args) = match args {
         ["--json", rest @ ..] => (true, rest),
         _ => (false, args),
@@ -45,15 +37,12 @@ pub fn compare(root: &Path, args: &[&str]) -> Result<Vec<Option<i32>>> {
         let status = if argv.is_empty() {
             None
         } else {
-            let mut cmd = program(task, name, argv);
+            let mut cmd = execution::program(task, name, argv);
             cmd.stdin(Stdio::null());
-            if json {
-                cmd.stdout(Stdio::null()).stderr(Stdio::null());
-            } else {
-                eprintln!("{} {name}", tr("Checking", "正在检查"));
+            if !json {
+                eprintln!("{} {name} · {}", tr("Checking", "正在检查"), policy.label());
             }
-            let status = cmd
-                .status()
+            let status = execution::status(policy, task, cmd, json)
                 .map_err(|e| format!("{name} · {}: {e}", argv[0]))?;
             Some(status.code().unwrap_or(-1))
         };

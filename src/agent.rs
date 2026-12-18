@@ -1,5 +1,5 @@
 //! Resolve an installed CLI explicitly. Discovery never runs a program.
-use crate::{Result, Task, compare, save::Save, tr};
+use crate::{Result, Task, execution, save::Save, tr};
 use std::{
     env,
     path::{Path, PathBuf},
@@ -74,7 +74,12 @@ pub fn resolve(program: &str) -> Option<PathBuf> {
     None
 }
 
-pub fn prepare(root: &Path, name: &str, path: &Path, args: &[&str]) -> Result<(Save, Command)> {
+pub fn prepare(
+    root: &Path,
+    name: &str,
+    path: &Path,
+    args: &[&str],
+) -> Result<(Save, Task, Command)> {
     if !path.is_absolute() || !executable(path) {
         return Err(tr("Assistant not found.", "找不到助手程序。").into());
     }
@@ -85,9 +90,9 @@ pub fn prepare(root: &Path, name: &str, path: &Path, args: &[&str]) -> Result<(S
         path.file_stem().unwrap_or_default().to_string_lossy()
     );
     let saved = Save::create(root, name, &title.chars().take(48).collect::<String>())?;
-    let mut cmd = compare::program(&task, name, &[path.to_str().ok_or("Expected UTF-8 path")?]);
+    let mut cmd = execution::program(&task, name, &[path.to_str().ok_or("Expected UTF-8 path")?]);
     cmd.args(args).env("FON_SAVE", saved.id.to_string());
-    Ok((saved, cmd))
+    Ok((saved, task, cmd))
 }
 
 pub fn list() {

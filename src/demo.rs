@@ -39,7 +39,7 @@ fn simultaneous_demos_keep_separate_projects() {
     fs::remove_dir(parent).unwrap();
 }
 
-pub fn show(interactive: bool) -> Result<()> {
+pub fn show(interactive: bool, policy: crate::sandbox::Policy) -> Result<()> {
     let root = create_temp_project("demo")?;
     println!(
         "Fon  /  {}\n{}\n",
@@ -93,21 +93,32 @@ pub fn show(interactive: bool) -> Result<()> {
             "在两份副本里做同一个检查，看看调试模式是否已关闭。"
         )
     );
-    let checks = compare::compare(
-        &root,
+    let check: &[&str] = if cfg!(windows) && matches!(policy, crate::sandbox::Policy::Sandbox(_)) {
+        &[
+            "A",
+            "B",
+            "--",
+            "findstr.exe",
+            "/L",
+            "debug=false",
+            "app.ini",
+        ]
+    } else {
         &[
             "A",
             "B",
             "--",
             "git",
             "grep",
+            "--no-index",
             "-q",
             "-F",
             "debug=false",
             "--",
             "app.ini",
-        ],
-    )?;
+        ]
+    };
+    let checks = compare::compare(&root, check, policy)?;
     if checks != [Some(1), Some(0)] {
         return Err(tr(
             "Unexpected check results. Demo stopped before apply.",

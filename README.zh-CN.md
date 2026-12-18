@@ -1,10 +1,10 @@
 # Fon OS
 
-**先存档，再让 AI 动手。想换条路，就从存档开一个新副本。**
+**先存档，再让 AI 动手。用离线沙箱运行检查，随时从存档开一个新副本。**
 
-[English](README.md) · [Windows x64 下载](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.3/fon-v0.1.0-alpha.3-windows-x86_64.zip) · [Linux x64 下载](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.3/fon-v0.1.0-alpha.3-linux-x86_64.tar.gz) · [发行说明](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.3) · [反馈](https://github.com/Evol727/fon-os/issues)
+[English](README.md) · [Windows x64 下载](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.4/fon-v0.1.0-alpha.4-windows-x86_64.zip) · [Linux x64 下载](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.4/fon-v0.1.0-alpha.4-linux-x86_64.tar.gz) · [发行说明](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.4) · [反馈](https://github.com/Evol727/fon-os/issues)
 
-**v0.1.0-alpha.3 · 存档点** 是面向 Windows 和 Linux 的预览版。下载后可用 [SHA-256 校验文件](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.3/SHA256SUMS)核对程序包。
+**v0.1.0-alpha.4 · 离线沙箱** 是面向 Windows 和 Linux 的预览版。下载后可用 [SHA-256 校验文件](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.4/SHA256SUMS)核对程序包。
 
 ## 先试一次存档和读档
 
@@ -32,7 +32,27 @@
 ![选择已安装的助手](docs/agents.zh-CN.png)
 
 > [!IMPORTANT]
-> **当前没有安全沙箱。** 助手和测试程序能使用你的系统权限，读取环境变量、访问原项目和网络。请只运行可信程序。存档不能撤销程序在副本之外的操作。
+> **默认使用宿主权限。** 助手和测试可以读取环境变量、访问原项目和网络。运行离线工具前，可在首页或工作区按 **F3** 开启安全沙箱。存档不能撤销外部操作。
+
+## 离线安全沙箱
+
+在首页先按 **F3**，再按 **D** 体验。沙箱会保持开启直到退出 Fon，界面会显示每次运行的时限。若检查在启动时自动执行，请在子命令前加 `--sandbox`，或提前设置环境变量 `FON_SANDBOX=1`。
+
+```powershell
+fon --sandbox home
+fon --sandbox --timeout 60 run A -- cmd.exe /d /c "echo hello>result.txt"
+fon --sandbox compare --json A B -- findstr.exe /L hello result.txt
+```
+
+- Windows 使用 AppContainer 和作业对象，需要能创建用户级 AppContainer 配置。请选择容器有权加载的 `.exe`。Fon 只给临时目录授权，不会为工具放宽安装目录的访问权限。
+- Windows PowerShell 在容器里可能将当前位置显示为 `C:\`。脚本可用 `[Environment]::CurrentDirectory` 获取实际工作目录，用 `[IO.File]::ReadAllText('文件名')` 读取文件。
+- Linux 需要安装 bubblewrap（Ubuntu 可用 `sudo apt install bubblewrap`）并允许用户命名空间。可以试试 `fon --sandbox run A -- sh -c 'echo hello > result.txt'`。系统程序目录只读，工作目录为 `/work`，临时目录为 `/tmp`。
+- `run`、`agent`、`compare`、终端界面的助手和测试都使用同一规则。沙箱启动失败会停止执行。沙箱不联网，不接收交互输入，不传入本机登录凭据和任意环境变量。程序仍能读取 `FON_TASK`、`FON_BASE`，助手还会得到 `FON_SAVE`。需要联网、交互登录或依赖本机缓存的工具可能无法运行。
+- 每次命令都在临时目录运行。命令成功后，Fon 会校验文件，再将改动带回选中的副本。命令失败、取消、出现链接或保留路径、检测到副本被同时修改，都会放弃导入。写回原项目仍需另行确认。
+- **敏感路径保护**会排除 `.env`、`.env.*`、`.ssh`、`.aws`、`.npmrc`、常见凭据文件和 `.pem`、`.key`、`.pfx` 等密钥文件，即使它们已被 Git 跟踪。具体见[文件名匹配规则](https://github.com/Evol727/fon-os/blob/v0.1.0-alpha.4/src/protection.rs)。此外还排除 `.git` 和新增的忽略文件。沙箱内创建受保护的路径，或改动任何目录里的 `.gitignore`、`.gitattributes`，整次改动都不会导入。暂不支持 Git 过滤器属性，以及合计超过 8 MiB 的 Git 规则文件。
+- **每条沙箱命令从启动起默认限时 300 秒**。在子命令前加 `--timeout 60` 就会开启沙箱并改为 60 秒。也可以用环境变量 `FON_TIMEOUT_SECS` 设置沙箱时限。只接受 1 到 86400 的整数秒，命令行参数优先。超时后停止执行，放弃改动并返回 124。比较多个副本时，该行记录 124，后续副本继续运行。宿主模式和 Git 准备阶段不计时。
+- 保护规则按名称匹配。写在其他文件内容或命令参数里的密钥仍可能被读取。本机副本、存档和差异也可能包含敏感文件，请把凭据放在项目外。强行关闭 Fon 可能在磁盘上留下临时副本。
+- 请使用可信的原仓库、Git 配置和系统工具。Fon 的 Git 操作在宿主上执行。系统对应用开放的资源仍可能可读，沙箱没有完整的 CPU、内存或磁盘配额。命令输出按文本处理，标准输出和错误各保留前 64 KiB。沙箱演示仅检查源码文本。
 
 ## 试试两种包邮方案
 
@@ -47,6 +67,7 @@
 | 按键 | 操作 |
 | --- | --- |
 | F2 | 在当前界面切换简体中文和英文 |
+| F3 | 开启离线沙箱，直到退出本次会话 |
 | ↑ / ↓、Tab | 选择副本、切换代码差异和测试输出 |
 | ← / →、PgUp / PgDn | 按行或翻页查看 |
 | N、F | 新建副本、从当前副本分叉 |
@@ -58,7 +79,7 @@
 
 查看自己的项目时，在项目根目录运行新编译的 `fon tui`。附上命令，例如 `fon tui -- cargo test`，会在每份副本中依次执行。界面显示上次读取的文件，外部修改后按 R 刷新。已查看的副本改动有变化、原项目有待提交内容时，Fon 会拒绝写回。
 
-程序输出和错误各最多保留 64 KiB。退出时只会停止直接启动的检查进程。超过 512 KiB 或两万行的补丁请用 `fon diff` 单独审阅。
+程序输出和错误各最多保留 64 KiB。未开启沙箱时，退出只会停止直接启动的检查进程。超过 512 KiB 或两万行的补丁请用 `fon diff` 单独审阅。
 
 喜欢简单的文字演示，也可以双击 `demo.cmd` 或运行 `fon demo --choose`。
 
@@ -141,6 +162,7 @@ B 已带上 A 的改动。打开 B 的目录，试另一种修改。回到原项
 - [workspace.rs](src/workspace.rs) 管理副本的创建、分叉和写回。
 - [save.rs](src/save.rs) 保存文件改动，恢复到新副本并核验内容。
 - [agent.rs](src/agent.rs) 查找编程助手并在运行前存档。
+- [sandbox.rs](src/sandbox.rs) 隔离命令，校验临时文件并导入补丁。
 - [compare.rs](src/compare.rs) 对各方案执行相同的检查并汇总结果。
 - [git.rs](src/git.rs) 生成和应用补丁。
 - [cli.rs](tests/cli.rs) 在临时项目里测试真实命令。

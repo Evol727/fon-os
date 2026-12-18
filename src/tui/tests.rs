@@ -25,7 +25,7 @@ fn render(app: &mut App, w: u16, h: u16) -> TestBackend {
 fn navigate_checks_and_protect_reviewed_patch() {
     use KeyCode::*;
     let root = demo::create().unwrap();
-    let mut app = App::new(&root, true, demo::SOURCE_CHECK).unwrap();
+    let mut app = App::new(&root, true, demo::SOURCE_CHECK, Policy::Host).unwrap();
     settle(&mut app);
     assert!(matches!(&app.rows[0].status, Status::Done(s) if !s.success));
     assert!(matches!(&app.rows[1].status, Status::Done(s) if s.success));
@@ -60,7 +60,7 @@ fn navigate_checks_and_protect_reviewed_patch() {
 fn empty_and_small_frames_block_invisible_actions() {
     use KeyCode::*;
     let dir = std::env::temp_dir().join(format!("fon-empty-ui-{}", std::process::id()));
-    let mut app = App::new(&dir, false, &[]).unwrap();
+    let mut app = App::new(&dir, false, &[], Policy::Host).unwrap();
     for size in [(1, 1), (59, 15), (60, 16), (80, 24), (132, 38)] {
         let terminal = render(&mut app, size.0, size.1);
         if size.0 >= 60 {
@@ -69,6 +69,12 @@ fn empty_and_small_frames_block_invisible_actions() {
     }
     press(&mut app, Char('n')).unwrap();
     assert!(matches!(app.mode, Mode::Name { .. }));
+    press(&mut app, Esc).unwrap();
+    press(&mut app, F(3)).unwrap();
+    press(&mut app, F(3)).unwrap();
+    assert!(matches!(app.policy, Policy::Sandbox(_)));
+    assert!(format!("{}", render(&mut app, 80, 20)).contains(tr("Sandbox", "安全沙箱")));
+    press(&mut app, Char('n')).unwrap();
     render(&mut app, 20, 10);
     press(&mut app, Enter).unwrap();
     assert!(matches!(app.mode, Mode::Browse));
@@ -79,7 +85,7 @@ fn empty_and_small_frames_block_invisible_actions() {
 fn fork_shortcut_and_invalid_check_do_not_destroy_the_diff() {
     use KeyCode::*;
     let root = demo::create().unwrap();
-    let mut app = App::new(&root, false, &["fon-no-such-check-123456"]).unwrap();
+    let mut app = App::new(&root, false, &["fon-no-such-check-123456"], Policy::Host).unwrap();
     settle(&mut app);
     assert!(matches!(app.rows[0].status, Status::Error(_)));
     assert!(!app.rows[0].patch.is_empty());
@@ -96,7 +102,7 @@ fn fork_shortcut_and_invalid_check_do_not_destroy_the_diff() {
 fn save_load_and_agent_keys_preserve_the_active_workspace() {
     use KeyCode::*;
     let root = demo::create().unwrap();
-    let mut app = App::new(&root, true, &[]).unwrap();
+    let mut app = App::new(&root, true, &[], Policy::Host).unwrap();
     settle(&mut app);
     let original = app.selected().unwrap().patch.clone();
     press(&mut app, Char('S')).unwrap();

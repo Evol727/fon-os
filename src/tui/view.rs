@@ -397,7 +397,7 @@ fn detail(f: &mut Frame, app: &mut App, area: Rect) {
         _ => String::new(),
     };
     let mut details = vec![status(row), format!("  {info}").fg(DIM)];
-    if app.sample && app.command == super::demo::SOURCE_CHECK {
+    if app.sample && app.command.first() != Some(&"cargo") {
         details.push(tr("   Source check only", "   仅检查源码文本").fg(GOLD));
     } else if app.sample {
         if let Status::Done(report) = &row.status {
@@ -505,13 +505,7 @@ fn dialog(f: &mut Frame, app: &App, area: Rect) {
                 "Run in every workspace in order.",
                 "将依次测试每一份副本。",
             )));
-            lines.push(
-                Line::from(tr(
-                    "Only run code you trust. Tests can access your files and the network.",
-                    "仅运行你信任的代码。测试能访问本机文件和网络。",
-                ))
-                .fg(GOLD),
-            );
+            lines.push(Line::from(app.policy.label()).fg(GOLD));
             tr(
                 "Y  Run tests    Any other key  Cancel",
                 "Y  运行测试    其他键  取消",
@@ -520,8 +514,8 @@ fn dialog(f: &mut Frame, app: &App, area: Rect) {
         Mode::Help => {
             title = tr("Keyboard", "快捷键");
             let text = tr(
-                "↑ ↓   Select       Tab    Diff / log\n← →   Scroll       PgUp / PgDn   Page\nN     New          F      Fork\nS     Save         L      Load a copy\nA     Assistant    R      Refresh\nT     Run checks   Enter  Apply\nF2    Language / 语言\nEsc   Back         Q      Quit",
-                "↑ ↓   切换方案     Tab    差异 / 测试输出\n← →   滚动一行     PgUp / PgDn   翻页\nN     新建副本     F    从选中项分叉\nS     存档         L    读档到新副本\nA     编程助手     R    刷新文件\nT     重新测试     Enter 写回\nF2    语言 / Language\nEsc   返回         Q    退出",
+                "↑ ↓   Select       Tab    Diff / log\n← →   Scroll       PgUp / PgDn   Page\nN     New          F      Fork\nS     Save         L      Load a copy\nA     Assistant    R      Refresh\nT     Run checks   Enter  Apply\nF2    Language / 语言   F3  Enable sandbox\nEsc   Back         Q      Quit",
+                "↑ ↓   切换方案     Tab    差异 / 测试输出\n← →   滚动一行     PgUp / PgDn   翻页\nN     新建副本     F    从选中项分叉\nS     存档         L    读档到新副本\nA     编程助手     R    刷新文件\nT     重新测试     Enter 写回\nF2    语言 / Language   F3  开启沙箱\nEsc   返回         Q    退出",
             );
             lines.extend(text.lines().map(Line::from));
             tr("Press any key to close.", "按任意键返回。")
@@ -685,20 +679,15 @@ fn dialog(f: &mut Frame, app: &App, area: Rect) {
                 ))
                 .fg(DIM),
             );
-            lines.push(
-                Line::from(tr(
-                    "No sandbox. Only run a trusted tool.",
-                    "没有安全沙箱。请只运行可信程序。",
-                ))
-                .fg(GOLD),
-            );
-            lines.push(
-                Line::from(tr(
-                    "The tool has your permissions and network access.",
-                    "助手拥有你的系统权限，也可以访问网络。",
-                ))
-                .fg(GOLD),
-            );
+            lines.push(Line::from(app.policy.label()).fg(GOLD));
+            let warning = match app.policy {
+                super::Policy::Host => tr("Only run a trusted tool.", "请只运行可信程序。"),
+                super::Policy::Sandbox(_) => tr(
+                    "No interactive input or host login.",
+                    "无法交互输入或使用本机登录信息。",
+                ),
+            };
+            lines.push(Line::from(warning).fg(GOLD));
             lines.push(Line::from(safe(&path.display().to_string())).fg(BLUE));
             tr(
                 "Y  Save and start    Any other key  Cancel",
@@ -772,16 +761,14 @@ pub(super) fn draw(f: &mut Frame, app: &mut App) {
     let [top, topic, panes, info, keys] =
         Layout::vertical([Length(3), Length(2), Min(7), Length(2), Length(1)]).areas(area);
     header(f, app, top);
-    let subject = if app.sample {
+    let subject = if app.sample && app.policy == super::Policy::Host {
         tr(
             "Free shipping from 50.00, including exactly 50.00",
             "订单满 50 元包邮，包含刚好 50 元的订单",
         )
+        .into()
     } else {
-        tr(
-            "Local files only. Commands run with host permissions.",
-            "本地工作区。命令仍具有宿主权限。",
-        )
+        app.policy.label()
     };
     at(
         f,
@@ -797,7 +784,12 @@ pub(super) fn draw(f: &mut Frame, app: &mut App) {
     sidebar(f, app, left);
     detail(f, app, right.inner(Margin::new(2, 0)));
     let hint = if app.notice.is_empty() {
-        if app.sample && app.command == super::demo::SOURCE_CHECK {
+        if app.sample && matches!(app.policy, super::Policy::Sandbox(_)) {
+            tr(
+                "Offline demo checks source text only.",
+                "离线沙箱演示仅检查源码文本。",
+            )
+        } else if app.sample && app.command == super::demo::SOURCE_CHECK {
             tr(
                 "Git checks two expressions. Install Rust to run the tests.",
                 "未检测到 Cargo。当前用 Git 检查两处源码，安装 Rust 后可运行测试。",

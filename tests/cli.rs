@@ -47,15 +47,18 @@ impl Project {
             "example",
         ]);
     }
-    fn fon(&self, args: &[&str]) -> Output {
+    fn command(&self) -> Command {
         // A cross-compiled test runner can point to its native target binary.
         let bin =
             std::env::var_os("FON_TEST_BIN").unwrap_or_else(|| env!("CARGO_BIN_EXE_fon").into());
-        Command::new(bin)
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap()
+        let mut cmd = Command::new(bin);
+        cmd.current_dir(&self.0)
+            .env_remove("FON_SANDBOX")
+            .env_remove("FON_TIMEOUT_SECS");
+        cmd
+    }
+    fn fon(&self, args: &[&str]) -> Output {
+        self.command().args(args).output().unwrap()
     }
     fn work(&self, name: &str) -> PathBuf {
         self.0.join(".fon/tasks").join(name).join("work")
@@ -423,4 +426,341 @@ fn assistant_command_runs_inside_copy_and_can_recover_from_auto_save() {
             .success()
     );
     assert_eq!(ok(p.fon(&["saves"])).lines().count(), 2);
+}
+
+#[test]
+fn sandbox_invalid_setting_or_unavailable_program_fails_closed() {
+    let p = Project::new("sandbox-closed");
+    ok(p.fon(&["new", "A"]));
+    let out = p
+        .command()
+        .env("FON_SANDBOX", "typo")
+        .args(["run", "A", "--", "git", "rm", "note.txt"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("FON_SANDBOX"));
+    assert!(p.work("A").join("note.txt").exists());
+    let out = p.fon(&["--sandbox", "run", "A", "--", "fon-missing-tool-123"]);
+    assert!(!out.status.success());
+    assert_no_scratch(&p);
+}
+
+fn assert_no_scratch(p: &Project) {
+    for name in ["A", "B"] {
+        let work = p.work(name);
+        if work.exists() {
+            assert!(fs::read_dir(work.parent().unwrap()).unwrap().all(|e| {
+                !e.unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".sandbox-")
+            }));
+        }
+    }
+}
+
+fn script<'a>(windows: &'a str, linux: &'a str) -> Vec<&'a str> {
+    if cfg!(windows) {
+        vec![
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            windows,
+        ]
+    } else {
+        vec!["/bin/bash", "-c", linux]
+    }
+}
+
+#[test]
+fn sandbox_rejects_invalid_limits_before_execution() {
+    let p = Project::new("invalid-limit");
+    ok(p.fon(&["new", "A"]));
+    for value in ["", "0", "1.5", "-1", "86401", "overflow"] {
+        let out = p.fon(&[
+            "--timeout",
+            value,
+            "run",
+            "A",
+            "--",
+            "git",
+            "rm",
+            "note.txt",
+        ]);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("--timeout"));
+    }
+    let out = p
+        .command()
+        .env("FON_SANDBOX", "1")
+        .env("FON_TIMEOUT_SECS", "0")
+        .args(["run", "A", "--", "git", "rm", "note.txt"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("FON_TIMEOUT_SECS"));
+    assert!(p.work("A").join("note.txt").exists());
+    assert_no_scratch(&p);
+}
+
+#[test]
+#[ignore = "needs Windows AppContainer or Linux bubblewrap with user namespaces"]
+fn sandbox_protects_tracked_and_local_files_and_freezes_git_rules() {
+    let p = Project::new("sensitive");
+    fs::create_dir_all(p.0.join("config/.ssh")).unwrap();
+    for name in [".env", "config/.ssh/config", "config/key.PEM"] {
+        fs::write(p.0.join(name), "fixture").unwrap();
+    }
+    p.git(&["add", "-f", "--", ".env", "config"]);
+    p.commit();
+    ok(p.fon(&["new", "A"]));
+    let work = p.work("A");
+    fs::write(work.join("config/.ENV.local"), "local").unwrap();
+    fs::write(work.join("local.private"), "ignored").unwrap();
+    fs::write(work.join(".env"), "latest").unwrap();
+    let run = |win: &str, linux: &str| {
+        p.command()
+            .args(["--sandbox", "run", "A", "--"])
+            .args(script(win, linux))
+            .output()
+            .unwrap()
+    };
+    let check = || {
+        run(
+            r#"foreach ($p in '.env','config/.ssh/config','config/key.PEM','config/.ENV.local','local.private') { if ([IO.File]::Exists($p)) { exit 5 } }; [IO.File]::WriteAllText('note.txt','ok')"#,
+            r#"for f in .env config/.ssh/config config/key.PEM config/.ENV.local local.private; do if test -e "$f"; then exit 5; fi; done; printf ok > note.txt"#,
+        )
+    };
+    ok(check());
+    for (win, linux, expected) in [
+        (
+            "[IO.File]::WriteAllText('.env','bad')",
+            "echo bad > .env",
+            "Protected path",
+        ),
+        (
+            "[IO.File]::Delete('.gitignore')",
+            "rm .gitignore",
+            ".gitignore",
+        ),
+        (
+            "[IO.Directory]::CreateDirectory('sub'); [IO.File]::WriteAllText('sub/.gitattributes','* filter=example')",
+            "mkdir sub; echo '* filter=example' > sub/.gitattributes",
+            ".gitattributes",
+        ),
+    ] {
+        let out = p
+            .command()
+            .env("FON_LANG", "en")
+            .args(["--sandbox", "run", "A", "--"])
+            .args(script(
+                &format!("[IO.File]::WriteAllText('note.txt','bad'); {win}"),
+                &format!("echo bad > note.txt; {linux}"),
+            ))
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(expected),
+            "{out:?}"
+        );
+        assert_eq!(fs::read_to_string(work.join("note.txt")).unwrap(), "ok");
+    }
+    ok(check());
+    for (path, text) in [
+        (".env", "latest"),
+        ("config/.ssh/config", "fixture"),
+        ("config/key.PEM", "fixture"),
+        ("config/.ENV.local", "local"),
+        ("local.private", "ignored"),
+    ] {
+        assert_eq!(fs::read_to_string(work.join(path)).unwrap(), text);
+    }
+    assert_eq!(fs::read_to_string(p.0.join(".env")).unwrap(), "fixture");
+    assert!(!work.join("sub/.gitattributes").exists());
+    fs::write(work.join(".gitattributes"), "note.txt filter=fixture\n").unwrap();
+    let filtered = p
+        .command()
+        .env("FON_LANG", "en")
+        .args(["--sandbox", "run", "A", "--", "git", "--version"])
+        .output()
+        .unwrap();
+    assert!(!filtered.status.success());
+    assert!(
+        String::from_utf8_lossy(&filtered.stderr).contains("filter attributes"),
+        "{filtered:?}"
+    );
+    assert_no_scratch(&p);
+}
+
+#[test]
+#[ignore = "needs Windows AppContainer or Linux bubblewrap with user namespaces"]
+fn sandbox_timeout_discards_edits_and_continues_comparison() {
+    let p = Project::new("timeout");
+    ok(p.fon(&["new", "A"]));
+    ok(p.fon(&["new", "B"]));
+    let slow = script(
+        "[IO.File]::WriteAllText('note.txt','bad'); Start-Sleep -Seconds 15",
+        "echo bad > note.txt; sleep 15",
+    );
+    let start = std::time::Instant::now();
+    let out = p
+        .command()
+        .env("FON_LANG", "en")
+        .env("FON_TIMEOUT_SECS", "300")
+        .args(["--timeout", "1", "run", "A", "--"])
+        .args(slow)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(124), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("timed out"),
+        "{out:?}"
+    );
+    assert!(start.elapsed().as_secs() < 15);
+    assert_no_scratch(&p);
+    let out = p
+        .command()
+        .env("FON_TIMEOUT_SECS", "3")
+        .args(["--sandbox", "compare", "--json", "A", "B", "--"])
+        .args(script(
+            "if ($env:FON_TASK -eq 'A') { Start-Sleep -Seconds 15 }",
+            "if test \"$FON_TASK\" = A; then sleep 15; fi",
+        ))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let report = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        report.contains("\"exit_code\":124") && report.contains("\"exit_code\":0"),
+        "{out:?}"
+    );
+    assert!(ok(p.fon(&["diff", "A"])).is_empty());
+    assert_no_scratch(&p);
+}
+
+#[test]
+#[ignore = "needs Windows AppContainer or Linux bubblewrap with user namespaces"]
+fn sandbox_isolates_files_secrets_and_network_and_imports_only_the_patch() {
+    let p = Project::new("sandbox-access");
+    ok(p.fon(&["new", "A"]));
+    ok(p.fon(&["new", "B"]));
+    fs::write(p.work("A").join("local.private"), "secret").unwrap();
+    fs::write(p.work("A").join("edit.txt"), "pending").unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let root = p.0.display().to_string().replace('\'', "''");
+    let win = format!(
+        r#"
+        $ErrorActionPreference = 'Stop'
+        if ($env:FON_SENTINEL -or $env:FON_TASK -ne 'A' -or !$env:FON_BASE) {{ exit 10 }}
+        if ([IO.Directory]::Exists('.git') -or [IO.File]::Exists('local.private')) {{ exit 11 }}
+        try {{ [IO.File]::ReadAllText('{root}\note.txt'); exit 12 }} catch {{}}
+        try {{ [IO.File]::WriteAllText('{root}\.fon\tasks\B\work\denied.txt','x'); exit 13 }} catch {{}}
+        $tcp = New-Object Net.Sockets.TcpClient
+        try {{ $tcp.Connect('127.0.0.1', {port}); exit 14 }} catch {{}}
+        if ([IO.File]::ReadAllText('edit.txt') -ne 'pending') {{ exit 15 }}
+        [IO.File]::WriteAllText("$env:TEMP\scratch",'temp')
+        [IO.File]::WriteAllText('edited file.txt','ok')
+        [IO.File]::Delete('note.txt')
+    "#
+    );
+    let linux = format!(
+        r#"
+        set -eu
+        if printenv FON_SENTINEL; then exit 10; fi
+        test "$FON_TASK" = A && test -n "$FON_BASE" || exit 11
+        test ! -e .git && test ! -e local.private || exit 12
+        test ! -r '{root}/note.txt' || exit 13
+        if echo x > '{root}/.fon/tasks/B/work/denied.txt'; then exit 14; fi
+        if echo x > /dev/tcp/127.0.0.1/{port}; then exit 15; fi
+        test "$(cat edit.txt)" = pending
+        echo temp > "$TMPDIR/scratch"
+        printf ok > 'edited file.txt'
+        rm note.txt
+    "#
+    );
+    let out = p
+        .command()
+        .env("FON_SENTINEL", "must not leak")
+        .env("FON_SANDBOX", "1")
+        .args(["run", "A", "--"])
+        .args(script(&win, &linux))
+        .output()
+        .unwrap();
+    ok(out);
+    assert_eq!(
+        fs::read_to_string(p.work("A").join("edited file.txt")).unwrap(),
+        "ok"
+    );
+    assert!(!p.work("A").join("note.txt").exists());
+    assert!(!p.work("B").join("denied.txt").exists());
+    assert!(p.0.join("note.txt").exists());
+    assert!(!p.0.join("edited file.txt").exists());
+    assert_no_scratch(&p);
+}
+
+#[test]
+#[ignore = "needs Windows AppContainer or Linux bubblewrap with user namespaces"]
+fn sandbox_checks_agent_save_failure_rollback_and_reserved_paths() {
+    let p = Project::new("sandbox-agent");
+    ok(p.fon(&["new", "A"]));
+    ok(p.fon(&["new", "B"]));
+    let run = |args: &[&str], win: &str, linux: &str| {
+        let script = script(win, linux);
+        let mut cmd = p.command();
+        cmd.arg("--sandbox").args(args);
+        if args.first() == Some(&"agent") {
+            cmd.args([script[0], "--"]).args(&script[1..]);
+        } else {
+            cmd.arg("--").args(script);
+        }
+        cmd.output().unwrap()
+    };
+    let id = ok(run(
+        &["agent", "A"],
+        "Write-Output $env:FON_SAVE",
+        "echo $FON_SAVE",
+    ));
+    let saves = ok(p.fon(&["saves"]));
+    assert_eq!(saves.split_whitespace().next().unwrap(), id.trim());
+    let out = run(
+        &["compare", "--json", "A", "B"],
+        "Write-Output 'hidden'; if ($env:FON_TASK -eq 'B') { exit 7 }",
+        "echo hidden; if test $FON_TASK = B; then exit 7; fi",
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let json = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        json.contains("\"exit_code\":0")
+            && json.contains("\"exit_code\":7")
+            && !json.contains("hidden"),
+        "{json}"
+    );
+    let out = run(
+        &["run", "A"],
+        "[IO.File]::WriteAllText('note.txt','bad'); exit 9",
+        "echo bad > note.txt; exit 9",
+    );
+    assert_eq!(out.status.code(), Some(9), "{out:?}");
+    let out = run(
+        &["run", "A"],
+        "[IO.File]::WriteAllText('note.txt','bad'); [IO.File]::WriteAllText('.git','unsafe')",
+        "echo bad > note.txt; echo unsafe > .git",
+    );
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains(".git"),
+        "{out:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(p.work("A").join("note.txt"))
+            .unwrap()
+            .trim(),
+        "original"
+    );
+    assert!(ok(p.fon(&["diff", "A"])).is_empty());
+    assert_no_scratch(&p);
 }

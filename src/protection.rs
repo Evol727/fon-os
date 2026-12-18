@@ -1,0 +1,137 @@
+//! Sandbox paths are protected independently of the project's ignore rules.
+//! The same policy applies to every component on export and on return.
+use crate::{Result, tr};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+pub fn sensitive(name: &str) -> bool {
+    let lower = name.trim_end_matches(['.', ' ']).to_ascii_lowercase();
+    let name = lower.as_str();
+    matches!(
+        name,
+        ".ssh"
+            | ".gnupg"
+            | ".aws"
+            | ".azure"
+            | ".kube"
+            | ".docker"
+            | ".netrc"
+            | "_netrc"
+            | ".npmrc"
+            | ".pypirc"
+            | ".git-credentials"
+            | ".envrc"
+            | ".vault-token"
+            | ".terraform"
+            | "kubeconfig"
+            | "id_rsa"
+            | "id_dsa"
+            | "id_ecdsa"
+            | "id_ed25519"
+            | "id_ed25519_sk"
+            | "id_ecdsa_sk"
+            | "application_default_credentials.json"
+            | "auth.json"
+            | "hosts.yml"
+    ) || [
+        ".env",
+        ".secrets",
+        "credentials",
+        "secrets",
+        "service-account",
+        "service_account",
+    ]
+    .iter()
+    .any(|prefix| {
+        name.strip_prefix(prefix)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '-', '_']))
+    }) || [
+        ".env",
+        ".key",
+        ".pem",
+        ".p12",
+        ".pfx",
+        ".ppk",
+        ".jks",
+        ".keystore",
+        ".kdbx",
+    ]
+    .iter()
+    .any(|ext| name.ends_with(ext))
+}
+
+pub fn sensitive_path(git_path: &[u8]) -> bool {
+    git_path
+        .split(|&b| b == b'/')
+        .any(|name| sensitive(&String::from_utf8_lossy(name)))
+}
+
+// Record exact file names and bytes, before any host Git command sees
+// the returned checkout. Detect creation, deletion, rename and edits.
+#[derive(Default, PartialEq, Eq)]
+pub struct Rules {
+    files: BTreeMap<PathBuf, Vec<u8>>,
+    bytes: u64,
+}
+
+impl Rules {
+    pub fn record(&mut self, path: &Path) -> Result<()> {
+        const LIMIT: u64 = 8 * 1024 * 1024;
+        let mut data = Vec::new();
+        fs::File::open(path)?
+            .take(LIMIT - self.bytes + 1)
+            .read_to_end(&mut data)?;
+        self.bytes += data.len() as u64;
+        if self.bytes > LIMIT {
+            return Err(tr(
+                "Git rule files exceed 8 MiB.",
+                "Git 规则文件合计超过 8 MiB。",
+            )
+            .into());
+        }
+        self.files.insert(path.to_owned(), data);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protects_components_case_insensitively() {
+        for path in [
+            ".env",
+            "src/.ENV.local",
+            "test/.env.production",
+            "a/b/.ssh/config",
+            "ID_ED25519",
+            "sub/.aWs/config",
+            "a/credentials.json",
+            "prod.PEM",
+            "demo.key",
+            "file.pfx",
+            "app/.npmrc",
+            ".netrc",
+            "etc/secrets/token",
+            ".envrc",
+            "staging.env",
+        ] {
+            assert!(sensitive_path(path.as_bytes()), "{path}");
+        }
+        for path in [
+            "README.md",
+            "src/env.rs",
+            "keypad.txt",
+            "dotenv",
+            ".environment",
+            "config.json",
+        ] {
+            assert!(!sensitive_path(path.as_bytes()), "{path}");
+        }
+    }
+}

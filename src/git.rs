@@ -1,4 +1,4 @@
-use crate::{Result, directory, tr};
+use crate::{Result, directory, protection, tr};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -127,14 +127,104 @@ pub fn checkout(root: &Path, dest: &Path, base: &str) -> Result<()> {
 // Snapshot file contents without changing the real index, HEAD, or refs.
 // Git keeps the resulting unreferenced objects until its regular garbage collection.
 pub fn snapshot(work: &Path, base: &str) -> Result<String> {
+    snapshot_in(work, base, None)
+}
+
+pub fn sandbox_snapshot(work: &Path, base: &str) -> Result<String> {
+    snapshot_in(work, base, Some(work))
+}
+
+// Filter names before reading new file contents into Git's object store.
+// Exclude protected files from BOTH trees so their absence in the disposable
+// checkout can never be interpreted as a request to delete them.
+fn sandbox_index(indexed: impl Fn() -> Command) -> Result<()> {
+    let names = output(indexed().args([
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+    ]))?;
+    let mut hidden = Vec::new();
+    let mut visible = Vec::new();
+    for path in names.split(|&b| b == 0).filter(|s| !s.is_empty()) {
+        let list = if protection::sensitive_path(path) {
+            &mut hidden
+        } else {
+            &mut visible
+        };
+        list.extend_from_slice(path);
+        list.push(0);
+    }
+    if !hidden.is_empty() {
+        input(
+            indexed().args(["update-index", "--force-remove", "-z", "--stdin"]),
+            &hidden,
+        )?;
+    }
+    if !visible.is_empty() {
+        // A configured conversion program runs with host permissions. Refuse
+        // these paths before staging, even if the rule predates this run.
+        let attrs = input(
+            indexed().args(["check-attr", "-z", "--stdin", "filter"]),
+            &visible,
+        )?;
+        if attrs
+            .split(|&b| b == 0)
+            .skip(2)
+            .step_by(3)
+            .any(|value| !matches!(value, b"unspecified" | b"unset"))
+        {
+            return Err(tr(
+                "Sandbox does not support Git filter attributes.",
+                "沙箱暂不支持使用 Git 过滤器的文件。",
+            )
+            .into());
+        }
+        input(
+            indexed().args([
+                "update-index",
+                "--add",
+                "--remove",
+                "--replace",
+                "-z",
+                "--stdin",
+            ]),
+            &visible,
+        )?;
+    }
+    Ok(())
+}
+
+fn snapshot_in(work: &Path, base: &str, source: Option<&Path>) -> Result<String> {
     directory(&work.join(".git"))?;
     let index = work
         .join(".git")
         .join(format!("fon-index-{}", std::process::id()));
-    let git = |args: &[&str]| output(command(work).env("GIT_INDEX_FILE", &index).args(args));
+    let indexed = || {
+        let mut cmd = command(work);
+        cmd.env("GIT_INDEX_FILE", &index);
+        if let Some(source) = source {
+            // Keep the real repository and process cwd outside the guest tree.
+            cmd.env("GIT_DIR", work.join(".git"))
+                .env("GIT_WORK_TREE", source)
+                .args([
+                    "-c",
+                    "core.fsmonitor=false",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                ]);
+        }
+        cmd
+    };
+    let git = |args: &[&str]| output(indexed().args(args));
     let result = (|| {
         git(&["read-tree", base])?;
-        git(&["add", "-A", "--", "."])?;
+        if source.is_some() {
+            sandbox_index(indexed)?;
+        } else {
+            git(&["add", "-A", "--", "."])?;
+        }
         if !git(&["ls-files", "-z", "--", ":(icase).fon"])?.is_empty() {
             return Err(tr(
                 "Remove changes under the reserved .fon path.",
@@ -142,15 +232,55 @@ pub fn snapshot(work: &Path, base: &str) -> Result<String> {
             )
             .into());
         }
-        reject_gitlinks(
-            command(work)
-                .env("GIT_INDEX_FILE", &index)
-                .args(["ls-files", "--stage", "-z"]),
-        )?;
+        reject_gitlinks(indexed().args(["ls-files", "--stage", "-z"]))?;
         Ok(String::from_utf8(git(&["write-tree"])?)?.trim().to_owned())
     })();
     let _ = fs::remove_file(index);
     result
+}
+
+// Materialize only the reviewed Git-visible files, never the repository,
+// staging area, or untracked ignored files. The index is outside the guest.
+pub fn export(work: &Path, tree: &str, dest: &Path, index: &Path) -> Result<()> {
+    let git = |args: &[&str]| {
+        output(
+            command(work)
+                .env("GIT_INDEX_FILE", index)
+                .env("GIT_DIR", work.join(".git"))
+                .env("GIT_WORK_TREE", dest)
+                .args(args),
+        )
+    };
+    git(&["read-tree", tree])?;
+    if git(&["ls-files", "--stage", "-z"])?
+        .split(|&b| b == 0)
+        .any(|row| row.starts_with(b"120000 "))
+    {
+        return Err(tr(
+            "Sandbox does not support symbolic links.",
+            "沙箱不支持符号链接。",
+        )
+        .into());
+    }
+    git(&["checkout-index", "--all"])?;
+    Ok(())
+}
+
+pub fn import(work: &Path, base: &str, before: &str, source: &Path) -> Result<()> {
+    let after = snapshot_in(work, before, Some(source))?;
+    if after == before {
+        return Ok(());
+    }
+    let patch = patch_from_tree(work, before, after, None)?;
+    if sandbox_snapshot(work, base)? != before {
+        return Err(tr(
+            "Workspace changed during the sandbox run. Edits discarded.",
+            "沙箱运行期间副本已变化，已放弃沙箱改动。",
+        )
+        .into());
+    }
+    apply(work, &patch, true)?;
+    apply(work, &patch, false)
 }
 
 fn diff(dir: &Path) -> Command {
@@ -267,7 +397,6 @@ pub fn stats(work: &Path, base: &str) -> Result<Stats> {
 }
 
 pub fn apply(dir: &Path, patch: &[u8], check_only: bool) -> Result<()> {
-    use std::io::Write;
     if patch.is_empty() {
         return Ok(());
     }
@@ -276,19 +405,25 @@ pub fn apply(dir: &Path, patch: &[u8], check_only: bool) -> Result<()> {
     if check_only {
         cmd.arg("--check");
     }
-    let mut child = cmd.stdin(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    input(&mut cmd, patch)?;
+    Ok(())
+}
+
+fn input(cmd: &mut Command, bytes: &[u8]) -> Result<Vec<u8>> {
+    use std::io::Write;
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
     let mut stdin = child.stdin.take().ok_or("Git stdin unavailable")?;
-    std::thread::scope(|s| -> Result<()> {
-        let write = s.spawn(move || stdin.write_all(patch));
+    std::thread::scope(|s| -> Result<Vec<u8>> {
+        let write = s.spawn(move || stdin.write_all(bytes));
         let result = child.wait_with_output()?;
         if !result.status.success() {
-            return Err(format!(
-                "git apply: {}",
-                String::from_utf8_lossy(&result.stderr).trim()
-            )
-            .into());
+            return Err(format!("Git: {}", String::from_utf8_lossy(&result.stderr).trim()).into());
         }
         write.join().map_err(|_| "Patch writer failed")??;
-        Ok(())
+        Ok(result.stdout)
     })
 }

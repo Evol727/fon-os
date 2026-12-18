@@ -6,6 +6,7 @@ use std::{fs, path::PathBuf};
 pub const SOURCE_CHECK: &[&str] = &[
     "git",
     "grep",
+    "--no-index",
     "--all-match",
     "-n",
     "-F",
@@ -17,7 +18,21 @@ pub const SOURCE_CHECK: &[&str] = &[
     "src/lib.rs",
 ];
 
-pub fn command(root: &std::path::Path) -> &'static [&'static str] {
+pub fn command(root: &std::path::Path, policy: super::Policy) -> &'static [&'static str] {
+    if matches!(policy, super::Policy::Sandbox(_)) {
+        // Never probe a tool outside the sandbox on the user's behalf.
+        return if cfg!(windows) {
+            &[
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "$s = [IO.File]::ReadAllText('src/lib.rs'); if ($s.Contains('let threshold = 5000;') -and $s.Contains('cents >= threshold')) { exit 0 } else { exit 1 }",
+            ]
+        } else {
+            SOURCE_CHECK
+        };
+    }
     if git::in_dir("cargo", root)
         .arg("--version")
         .output()

@@ -1,13 +1,17 @@
 mod actions;
-mod check;
 mod demo;
 mod home;
 #[cfg(test)]
 mod tests;
 mod view;
 
-use crate::{Result, Task, save::Save, tr};
-use check::{Check, Report};
+use crate::{
+    Result, Task,
+    execution::{self, Check, Report},
+    sandbox::Policy,
+    save::Save,
+    tr,
+};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 pub use home::home;
 use std::{
@@ -59,6 +63,7 @@ enum Mode {
 
 struct App<'a> {
     root: &'a Path,
+    policy: Policy,
     sample: bool,
     command: &'a [&'a str],
     rows: Vec<Attempt>,
@@ -78,9 +83,10 @@ struct App<'a> {
 }
 
 impl<'a> App<'a> {
-    fn new(root: &'a Path, sample: bool, command: &'a [&'a str]) -> Result<Self> {
+    fn new(root: &'a Path, sample: bool, command: &'a [&'a str], policy: Policy) -> Result<Self> {
         let mut app = Self {
             root,
+            policy,
             sample,
             command,
             rows: vec![],
@@ -149,7 +155,8 @@ impl<'a> App<'a> {
                 .finish()
                 .map(Status::Done)
         } else {
-            match Check::start(&row.task, &row.name, self.command) {
+            let cmd = execution::program(&row.task, &row.name, self.command);
+            match Check::start(self.policy, &row.task, cmd) {
                 Ok(process) => {
                     row.status = Status::Running;
                     self.process = Some(process);
@@ -314,6 +321,21 @@ impl<'a> App<'a> {
             _ if self.busy() => {
                 self.notice = tr("Wait for checks to finish.", "请等本轮检查完成。").into()
             }
+            F(3) => {
+                if self.policy == Policy::Host {
+                    self.policy.enable()?;
+                    if self.sample {
+                        self.command = demo::command(self.root, self.policy);
+                    }
+                    let name = self.selected().map(|r| r.name.clone()).unwrap_or_default();
+                    self.reload(false, &name)?;
+                }
+                self.notice = tr(
+                    "Offline sandbox on until exit. T reruns checks.",
+                    "已开启离线沙箱，退出前一直有效。按 T 重新检查。",
+                )
+                .into();
+            }
             Char('n' | 'f') if code == Char('n') || self.selected().is_some() => {
                 self.mode = Mode::Name {
                     fork: code == Char('f'),
@@ -430,11 +452,17 @@ fn session<T>(run: impl FnOnce(&mut ratatui::DefaultTerminal) -> Result<T>) -> R
     result
 }
 
-pub fn run(root: &Path, sample: bool, cmd: &[&str]) -> Result<()> {
-    project(root, sample, cmd, false).map(|_| ())
+pub fn run(root: &Path, sample: bool, cmd: &[&str], mut policy: Policy) -> Result<()> {
+    project(root, sample, cmd, false, &mut policy).map(|_| ())
 }
 
-fn project(root: &Path, sample: bool, cmd: &[&str], from_home: bool) -> Result<bool> {
+fn project(
+    root: &Path,
+    sample: bool,
+    cmd: &[&str],
+    from_home: bool,
+    policy: &mut Policy,
+) -> Result<bool> {
     let example;
     let (root, cmd) = if sample {
         println!(
@@ -445,20 +473,22 @@ fn project(root: &Path, sample: bool, cmd: &[&str], from_home: bool) -> Result<b
             )
         );
         example = demo::create()?;
-        (example.as_path(), demo::command(&example))
+        (example.as_path(), demo::command(&example, *policy))
     } else {
         (root, cmd)
     };
-    let mut app = App::new(root, sample, cmd)?;
+    let mut app = App::new(root, sample, cmd, *policy)?;
     app.from_home = from_home;
     loop {
-        session(|terminal| app.interact(terminal))?;
+        let result = session(|terminal| app.interact(terminal));
+        *policy = app.policy;
+        result?;
         let Some(path) = app.launch.take() else {
             break;
         };
         // Return the real console to the assistant, then rebuild the view from disk.
         let name = app.selected().ok_or("No workspace")?.name.clone();
-        let result = actions::launch(root, &name, &path);
+        let result = actions::launch(root, &name, &path, app.policy);
         app.reload(false, &name)?;
         app.logs = false;
         app.notice = result.unwrap_or_else(|err| err.to_string());

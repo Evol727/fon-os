@@ -1,6 +1,6 @@
 [package]
 name = "fon"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 edition = "2024"
 rust-version = "1.85"
 description = "Fork a coding workspace, test alternatives and apply the patch you choose"
@@ -12,6 +12,9 @@ publish = false
 [dependencies]
 crossterm = "0.28"
 ratatui = { version = "0.29", default-features = false, features = ["crossterm", "unstable-rendered-line-info"] }
+
+[target.'cfg(windows)'.dependencies]
+fon-appcontainer = { path = "platform/appcontainer" }
 
 [profile.release]
 strip = true
