@@ -1,0 +1,100 @@
+//! Resolve an installed CLI explicitly. Discovery never runs a program.
+use crate::{Result, Task, compare, save::Save, tr};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+pub const TOOLS: [(&str, &str); 4] = [
+    ("Codex", "codex"),
+    ("Claude Code", "claude"),
+    ("Gemini CLI", "gemini"),
+    ("OpenCode", "opencode"),
+];
+
+fn executable(path: &Path) -> bool {
+    let Ok(metadata) = path.metadata() else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(windows)]
+    {
+        let ext = path.extension().unwrap_or_default().to_string_lossy();
+        ["exe", "cmd", "bat", "com"]
+            .iter()
+            .any(|v| ext.eq_ignore_ascii_case(v))
+    }
+}
+
+pub fn resolve(program: &str) -> Option<PathBuf> {
+    let cmd = Path::new(program);
+    if cmd.is_absolute() {
+        return executable(cmd).then(|| cmd.to_owned());
+    }
+    if program.is_empty() || program.contains(['/', '\\', ':']) {
+        return None;
+    }
+    // Skip relative PATH entries so a project-local file cannot shadow the CLI.
+    let paths = env::var_os("PATH").unwrap_or_default();
+    for dir in env::split_paths(&paths).filter(|d| d.is_absolute()) {
+        let path = dir.join(cmd);
+        if executable(&path) {
+            return Some(path);
+        }
+        #[cfg(windows)]
+        for ext in ["exe", "cmd", "bat", "com"] {
+            let candidate = dir.join(format!("{program}.{ext}"));
+            if executable(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    #[cfg(windows)]
+    if program == "codex" {
+        // The desktop app's bundled CLI may not be on PATH in a new terminal.
+        let bin = PathBuf::from(env::var_os("LOCALAPPDATA")?).join(r"OpenAI\Codex\bin");
+        if !bin.is_absolute() {
+            return None;
+        }
+        return std::fs::read_dir(bin)
+            .ok()?
+            .flatten()
+            .map(|dir| dir.path().join("codex.exe"))
+            .filter(|p| executable(p))
+            .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
+    }
+    None
+}
+
+pub fn prepare(root: &Path, name: &str, path: &Path, args: &[&str]) -> Result<(Save, Command)> {
+    if !path.is_absolute() || !executable(path) {
+        return Err(tr("Assistant not found.", "找不到助手程序。").into());
+    }
+    let task = Task::open(root, name)?;
+    let title = format!(
+        "{} {}",
+        tr("Before", "启动前"),
+        path.file_stem().unwrap_or_default().to_string_lossy()
+    );
+    let saved = Save::create(root, name, &title.chars().take(48).collect::<String>())?;
+    let mut cmd = compare::program(&task, name, &[path.to_str().ok_or("Expected UTF-8 path")?]);
+    cmd.args(args).env("FON_SAVE", saved.id.to_string());
+    Ok((saved, cmd))
+}
+
+pub fn list() {
+    for (title, bin) in TOOLS {
+        let path = resolve(bin)
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| tr("not found", "未找到").to_owned());
+        println!("{title:14} {bin:10} {path}");
+    }
+}

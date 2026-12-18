@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.0-alpha.3](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.3) · Save Point · 2026-12-18
+
+- Press F2 or select **Language / 语言** on Home to switch between English and Simplified Chinese. Fon remembers the choice across launches. Use `fon lang en` or `fon lang zh` from the command line.
+- Open a trusted Git project, return to a recent folder, or try the shipping demo from `fon home`. Windows users can drop a directory onto `tui.cmd`.
+- Press S to name a save, then L to restore it into a new workspace. The CLI equivalents are `fon save`, `fon saves` and `fon load`. Fon verifies the restored Git tree before making the new copy available.
+- Press A to choose an installed coding assistant. Fon saves the workspace before starting the tool and refreshes the diff on return. Use `fon agents` and `fon agent A codex` from the CLI.
+- Press T in a Rust project to run Cargo tests after confirmation. Use only trusted code. Commands still have host permissions.
+- Avoid temporary directory collisions when two demos start at the same time.
+
 ## [0.1.0-alpha.2](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.2) · 2026-12-17
 
 - Open `fon tui` to review diffs, create and fork workspaces, and confirm a patch before applying it. A change to the reviewed patch stops the write.

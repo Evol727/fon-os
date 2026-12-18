@@ -7,7 +7,7 @@ use std::{
 
 const MARKER: &[u8] = b"# fon v1\n*\n";
 
-fn validate(name: &str) -> Result<()> {
+pub(crate) fn validate(name: &str) -> Result<()> {
     let upper = name.to_ascii_uppercase();
     let device = matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
         || matches!(
@@ -30,7 +30,7 @@ fn validate(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn storage(root: &Path) -> Result<PathBuf> {
+pub(crate) fn storage(root: &Path) -> Result<PathBuf> {
     let store = root.join(".fon");
     if !store.try_exists()? {
         return Err(tr(
@@ -125,6 +125,22 @@ impl Task {
             fs::create_dir(store.join("tasks"))?;
             fs::create_dir(store.join("archive"))?;
         }
+        Self::build(root, name, &base, |dest| {
+            git::checkout(root, dest, &base)?;
+            if let Some(source) = parent {
+                git::apply(dest, &source.patch(None)?, false)?;
+            }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn build(
+        root: &Path,
+        name: &str,
+        base: &str,
+        prepare: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<Self> {
+        validate(name)?;
         let tasks = storage(root)?;
         let dir = tasks.join(name);
         if dir.try_exists()? {
@@ -138,11 +154,8 @@ impl Task {
         fs::create_dir(&temp)?;
         let dest = temp.join("work");
         let result = (|| -> Result<()> {
-            git::checkout(root, &dest, &base)?;
-            if let Some(source) = parent {
-                git::apply(&dest, &source.patch(None)?, false)?;
-            }
-            fs::write(temp.join("base"), &base)?;
+            prepare(&dest)?;
+            fs::write(temp.join("base"), base)?;
             fs::rename(&temp, &dir)?;
             Ok(())
         })();
@@ -150,7 +163,10 @@ impl Task {
             let _ = fs::remove_dir_all(&temp);
         }
         result?;
-        Ok(Self { dir, base })
+        Ok(Self {
+            dir,
+            base: base.to_owned(),
+        })
     }
 
     pub fn apply(&self, root: &Path, check_only: bool) -> Result<()> {

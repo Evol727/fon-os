@@ -69,6 +69,38 @@ impl Drop for Project {
 }
 
 #[test]
+fn language_persists_across_launches_and_overrides_do_not_erase_it() {
+    let p = Project::new("language");
+    let state = p.0.join("user settings");
+    let launch = |args: &[&str], lang: &str| {
+        let bin =
+            std::env::var_os("FON_TEST_BIN").unwrap_or_else(|| env!("CARGO_BIN_EXE_fon").into());
+        Command::new(bin)
+            .current_dir(&p.0)
+            .env("FON_STATE_DIR", &state)
+            .env("FON_DEFAULT_LANG", "zh")
+            .env("FON_LANG", lang)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert_eq!(ok(launch(&["lang"], "")).trim(), "zh");
+    assert!(!state.exists());
+    ok(launch(&["lang", "en"], ""));
+    assert!(ok(launch(&["--help"], "")).contains("Open the project picker"));
+    assert!(ok(launch(&["--help"], "zh-CN")).contains("打开项目首页"));
+    assert_eq!(ok(launch(&["lang"], "")).trim(), "en");
+    assert!(!launch(&["lang", "unknown"], "").status.success());
+    assert_eq!(ok(launch(&["lang"], "")).trim(), "en");
+    ok(launch(&["lang", "zh"], ""));
+    assert_eq!(ok(launch(&["lang"], "en")).trim(), "en");
+    assert_eq!(ok(launch(&["lang"], "")).trim(), "zh");
+    fs::write(state.join("language.txt"), "invalid").unwrap();
+    assert_eq!(ok(launch(&["lang"], "")).trim(), "zh");
+    assert!(!p.0.join(".fon").exists());
+}
+
+#[test]
 fn fork_carries_changes_and_apply_leaves_index_alone() {
     let p = Project::new("fork");
     fs::write(p.0.join("key.private"), "example").unwrap();
@@ -294,4 +326,101 @@ fn demo_runs_real_checks_outside_the_callers_project() {
     assert!(demo.trim_end().ends_with("name=Fon\ndebug=false"));
     assert!(!p.0.join(".fon").exists());
     assert!(p.git(&["status", "--porcelain"]).is_empty());
+}
+
+#[test]
+fn save_game_restores_exact_files_after_archive_and_new_commits() {
+    let p = Project::new("saves");
+    ok(p.fon(&["new", "A"]));
+    let a = p.work("A");
+    fs::write(a.join("note.txt"), "working\n").unwrap();
+    ok(p.fon(&["run", "A", "--", "git", "add", "note.txt"]));
+    fs::write(a.join("note.txt"), "latest\n").unwrap();
+    fs::write(a.join("new.bin"), [0, 1, 0, 255]).unwrap();
+    fs::write(a.join("token.private"), "ignored").unwrap();
+    let first = ok(p.fon(&["save", "A", "登录完成 v1"]));
+    assert!(first.contains("登录完成 v1"));
+    fs::write(a.join("note.txt"), "oops\n").unwrap();
+    assert!(!p.fon(&["load", "登录完成 v1", "A"]).status.success());
+    assert_eq!(fs::read_to_string(a.join("note.txt")).unwrap(), "oops\n");
+    assert_eq!(
+        ok(p.fon(&["run", "A", "--", "git", "show", ":note.txt"])).trim(),
+        "working"
+    );
+    ok(p.fon(&["discard", "A"]));
+    fs::write(p.0.join("note.txt"), "next\n").unwrap();
+    p.commit();
+    fs::write(p.0.join("note.txt"), "not committed\n").unwrap();
+    assert!(ok(p.fon(&["saves"])).contains("登录完成 v1"));
+    ok(p.fon(&["load", "登录完成 v1", "B"]));
+    assert_eq!(
+        fs::read_to_string(p.work("B").join("note.txt"))
+            .unwrap()
+            .replace("\r\n", "\n"),
+        "latest\n"
+    );
+    assert_eq!(
+        fs::read(p.work("B").join("new.bin")).unwrap(),
+        [0, 1, 0, 255]
+    );
+    assert!(!p.work("B").join("token.private").exists());
+    assert!(!p.fon(&["apply", "B"]).status.success());
+    assert_eq!(
+        fs::read_to_string(p.0.join("note.txt")).unwrap(),
+        "not committed\n"
+    );
+}
+
+#[test]
+fn repeated_save_titles_keep_both_versions_and_verify_integrity() {
+    let p = Project::new("save-ids");
+    ok(p.fon(&["new", "A"]));
+    assert!(!p.fon(&["save", "A", "   "]).status.success());
+    let s = ok(p.fon(&["save", "A", "start"]));
+    let first = s.split_whitespace().next().unwrap();
+    fs::remove_file(p.work("A").join("note.txt")).unwrap();
+    let s = ok(p.fon(&["save", "A", "start"]));
+    let second = s.split_whitespace().next().unwrap();
+    assert_ne!(first, second);
+    assert!(!p.fon(&["load", "start", "B"]).status.success());
+    ok(p.fon(&["load", first, "B"]));
+    assert!(p.work("B").join("note.txt").exists());
+    ok(p.fon(&["load", second, "C"]));
+    assert!(!p.work("C").join("note.txt").exists());
+    fs::write(
+        p.0.join(".fon/saves").join(second).join("changes.patch"),
+        "",
+    )
+    .unwrap();
+    assert!(!p.fon(&["load", second, "D"]).status.success());
+    assert!(!p.work("D").exists());
+    assert!(p.git(&["status", "--porcelain"]).is_empty());
+}
+
+#[test]
+fn assistant_command_runs_inside_copy_and_can_recover_from_auto_save() {
+    let p = Project::new("agent");
+    ok(p.fon(&["new", "A"]));
+    assert!(!p.fon(&["agent", "A", "./fake"]).status.success());
+    assert!(!p.0.join(".fon/saves").exists());
+    fs::write(p.work("A").join("note.txt"), "before agent\n").unwrap();
+    ok(p.fon(&["agent", "A", "git", "--", "mv", "note.txt", "result.txt"]));
+    assert!(p.work("A").join("result.txt").exists());
+    assert!(p.0.join("note.txt").exists());
+    let list = ok(p.fon(&["saves"]));
+    let id = list.split_whitespace().next().unwrap();
+    ok(p.fon(&["load", id, "B"]));
+    assert_eq!(
+        fs::read_to_string(p.work("B").join("note.txt"))
+            .unwrap()
+            .replace("\r\n", "\n"),
+        "before agent\n"
+    );
+    assert!(!p.work("B").join("result.txt").exists());
+    assert!(
+        !p.fon(&["agent", "A", "git", "--", "unknown-command"])
+            .status
+            .success()
+    );
+    assert_eq!(ok(p.fon(&["saves"])).lines().count(), 2);
 }

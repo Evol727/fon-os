@@ -1,23 +1,27 @@
 @echo off
 setlocal
 chcp 65001 >nul
-title Fon OS - Workspaces
+title Fon OS - Save Point
 cd /d "%~dp0"
-if not defined FON_LANG set "FON_LANG=zh"
+if not defined FON_DEFAULT_LANG set "FON_DEFAULT_LANG=zh"
 if exist "%~dp0.tools\cargo\bin\cargo.exe" (
   set "RUSTUP_HOME=%~dp0.tools\rustup"
   set "CARGO_HOME=%~dp0.tools\cargo"
   set "PATH=%~dp0.tools\cargo\bin;%PATH%"
 )
-if exist "%~dp0fon.exe" (
-  "%~dp0fon.exe" tui --demo
+set "FON_EXE=%~dp0fon.exe"
+if exist "%FON_EXE%" goto launch
+call dev.cmd build --release --locked
+if errorlevel 1 goto error
+set "FON_EXE=%~dp0target\release\fon.exe"
+:launch
+if "%~1"=="" (
+  "%FON_EXE%" home
 ) else (
-  if not exist "target\release\fon.exe" call dev.cmd build --release --locked
-  if not exist "target\release\fon.exe" goto error
-  "target\release\fon.exe" tui --demo
+  "%FON_EXE%" home "%~1"
 )
 if not errorlevel 1 exit /b 0
 :error
-echo Please check Git and Rust, then see README.zh-CN.md.
+echo Please check Git and see README.md. 请检查 Git 并参阅 README.zh-CN.md。
 pause
 exit /b 1

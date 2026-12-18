@@ -1,29 +1,25 @@
 #![forbid(unsafe_code)]
 
+mod agent;
 mod compare;
 mod demo;
 mod git;
+mod save;
+mod settings;
 mod tui;
 mod workspace;
 
-use std::{env, io::Write, path::Path, process::ExitCode, sync::OnceLock};
+use save::Save;
+use settings::tr;
+use std::{
+    env,
+    io::{IsTerminal, Write},
+    path::Path,
+    process::ExitCode,
+};
 use workspace::Task;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-
-fn tr<'a>(en: &'a str, zh: &'a str) -> &'a str {
-    static CHINESE: OnceLock<bool> = OnceLock::new();
-    if *CHINESE.get_or_init(|| {
-        ["FON_LANG", "LC_ALL", "LC_MESSAGES", "LANG"]
-            .iter()
-            .find_map(|key| env::var(key).ok().filter(|s| !s.is_empty()))
-            .is_some_and(|lang| lang.to_ascii_lowercase().starts_with("zh"))
-    }) {
-        zh
-    } else {
-        en
-    }
-}
 
 fn help() {
     println!(
@@ -31,6 +27,13 @@ fn help() {
         tr(
             "Fon · Try changes in local Git workspaces
 
+  fon home [FOLDER]                Open the project picker or a project
+  fon lang [en|zh]                 Show or save the language. F2 switches in the UI.
+  fon save A TITLE                 Save A's files, including Git-visible new files
+  fon saves                        List saves, newest first
+  fon load ID_OR_TITLE B           Restore to a NEW workspace B
+  fon agents                       Find installed coding assistants
+  fon agent A codex [-- ARGS...]   Save A, then start a trusted CLI in A
   fon tui [-- COMMAND ...]         Review workspaces and optional check results
   fon tui --demo                    Open the interactive shipping example
   fon demo [--choose]              Try two edits in a temporary project
@@ -46,9 +49,16 @@ fn help() {
   fon discard A                    Move A into .fon/archive, keeping files
 
 Run from your project root. Programs retain your system and network access.
-Use trusted code only. Set FON_LANG=zh for Chinese.",
+Use trusted code only. FON_LANG overrides the saved language on startup.",
             "Fon · 在 Git 项目副本里试验
 
+  fon home [目录]                  打开项目首页或指定的项目
+  fon lang [en|zh]                 查看或设置语言。界面中按 F2 切换
+  fon save A 名称                  保存 A 的文件进度
+  fon saves                        查看存档，最新的在前
+  fon load 编号或名称 B            读档到新副本 B
+  fon agents                       查看可用的编程助手
+  fon agent A codex [-- 参数...]   先存档，再在 A 中启动可信的助手
   fon tui [-- 程序 参数...]         打开工作区面板，可附加测试命令
   fon tui --demo                    打开包邮规则的交互演示
   fon demo [--choose]              在临时项目体验，可自己选 A 或 B
@@ -63,7 +73,8 @@ Use trusted code only. Set FON_LANG=zh for Chinese.",
   fon apply A [--check]            写回原项目，加 --check 只检查
   fon discard A                    移入 .fon/archive，保留文件
 
-请在 Git 项目根目录运行。程序仍可访问宿主系统和网络，只运行可信代码。"
+请在 Git 项目根目录运行。程序仍可访问宿主系统和网络，只运行可信代码。
+启动时 FON_LANG 环境变量优先于已保存的语言。"
         )
     );
 }
@@ -128,8 +139,70 @@ fn run() -> Result<u8> {
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
+        [] if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() => {
+            tui::home(&root, None)?
+        }
+        ["home"] => tui::home(&root, None)?,
+        ["home", folder] if *folder != "--help" => tui::home(&root, Some(folder))?,
         [] | ["--help" | "-h" | "help"] | [_, "--help"] => help(),
         ["--version" | "-V"] => println!("fon {}", env!("CARGO_PKG_VERSION")),
+        ["lang"] => println!("{}", tr("en", "zh")),
+        ["lang", code] => {
+            settings::set_language(code)?;
+            println!("{}", tr("English saved.", "已保存简体中文设置。"));
+        }
+        ["save", name, title] => {
+            let s = Save::create(&root, name, title)?;
+            println!("{}  {}  {}", s.id, s.source, s.name);
+        }
+        ["saves"] => {
+            let saves = Save::list(&root)?;
+            if saves.is_empty() {
+                println!(
+                    "{}",
+                    tr(
+                        "No saves yet. Try 'fon save A start'.",
+                        "还没有存档。可以用 fon save A 起点。"
+                    )
+                );
+            }
+            for s in saves {
+                println!(
+                    "{}  {}  {}  {}  {}",
+                    s.id,
+                    s.source,
+                    &s.base[..8],
+                    s.age(),
+                    s.name
+                );
+            }
+        }
+        ["load", query, target] => {
+            let save = Save::find(&root, query)?;
+            let task = save.load(&root, target)?;
+            println!("{} → {}  {}", save.name, target, task.work().display());
+        }
+        ["agents"] => agent::list(),
+        ["agent", name, tool] | ["agent", name, tool, "--", ..] => {
+            let path = agent::resolve(tool).ok_or(tr(
+                "Cannot find that CLI. Try 'fon agents'.",
+                "未找到该工具。请用 fon agents 检查。",
+            ))?;
+            let (saved, mut cmd) =
+                agent::prepare(&root, name, &path, args.get(4..).unwrap_or_default())?;
+            eprintln!(
+                "{} {} · {} · {}",
+                tr("Saved", "已存档"),
+                saved.id,
+                path.display(),
+                tr("Runs with your permissions.", "程序具有你的系统权限。")
+            );
+            let status = cmd.status()?;
+            return Ok(status
+                .code()
+                .and_then(|v| u8::try_from(v).ok())
+                .unwrap_or(1));
+        }
         ["tui"] => tui::run(&root, false, &[])?,
         ["tui", "--demo"] => tui::run(&root, true, &[])?,
         ["tui", "--", cmd @ ..] if !cmd.is_empty() => tui::run(&root, false, cmd)?,

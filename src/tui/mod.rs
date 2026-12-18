@@ -1,15 +1,18 @@
+mod actions;
 mod check;
 mod demo;
+mod home;
 #[cfg(test)]
 mod tests;
 mod view;
 
-use crate::{Result, Task, tr};
+use crate::{Result, Task, save::Save, tr};
 use check::{Check, Report};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+pub use home::home;
 use std::{
     io::{self, IsTerminal},
-    path::Path,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -32,7 +35,26 @@ enum Mode {
     Browse,
     Help,
     Confirm,
-    Name { fork: bool, input: String },
+    Test,
+    Name {
+        fork: bool,
+        input: String,
+    },
+    Save(String),
+    History {
+        entries: Vec<Save>,
+        index: usize,
+    },
+    Restore {
+        entry: Save,
+        input: String,
+    },
+    Agents {
+        paths: Vec<Option<PathBuf>>,
+        index: usize,
+    },
+    Custom(String),
+    Start(PathBuf),
 }
 
 struct App<'a> {
@@ -50,6 +72,9 @@ struct App<'a> {
     too_small: bool,
     mode: Mode,
     notice: String,
+    launch: Option<PathBuf>,
+    from_home: bool,
+    back: bool,
 }
 
 impl<'a> App<'a> {
@@ -69,6 +94,9 @@ impl<'a> App<'a> {
             too_small: false,
             mode: Mode::Browse,
             notice: String::new(),
+            launch: None,
+            from_home: false,
+            back: false,
         };
         app.reload(!command.is_empty(), "")?;
         Ok(app)
@@ -183,9 +211,20 @@ impl<'a> App<'a> {
             return Ok(false);
         }
         let code = key.code;
+        if code == F(2) {
+            self.notice = crate::settings::toggle_language();
+            return Ok(false);
+        }
         if self.too_small {
             self.mode = Mode::Browse;
             return Ok(matches!(code, Char('q' | 'Q') | Esc));
+        }
+        if !matches!(
+            self.mode,
+            Mode::Browse | Mode::Help | Mode::Confirm | Mode::Name { .. }
+        ) {
+            self.action_key(code)?;
+            return Ok(false);
         }
         match &mut self.mode {
             Mode::Help => {
@@ -217,9 +256,12 @@ impl<'a> App<'a> {
                         input.pop();
                     }
                     Enter => {
-                        let name = input.clone();
+                        let mut name = input.clone();
                         let fork = *fork;
                         self.mode = Mode::Browse;
+                        if name.is_empty() {
+                            name = self.next_name();
+                        }
                         let parent = if fork {
                             self.selected().map(|r| &r.task)
                         } else {
@@ -232,7 +274,7 @@ impl<'a> App<'a> {
                 }
                 return Ok(false);
             }
-            Mode::Browse => (),
+            _ => (),
         }
         self.notice.clear();
         let code = match code {
@@ -240,7 +282,10 @@ impl<'a> App<'a> {
             other => other,
         };
         match code {
-            Char('q') | Esc => return Ok(true),
+            Char('q') | Esc => {
+                self.back = self.from_home && code == Esc;
+                return Ok(true);
+            }
             Char('?') | F(1) => self.mode = Mode::Help,
             Up | Down | Char('j' | 'k') if !self.rows.is_empty() => {
                 let count = self.rows.len();
@@ -275,10 +320,41 @@ impl<'a> App<'a> {
                     input: String::new(),
                 };
             }
+            Char('l') => {
+                let entries = Save::list(self.root)?;
+                if entries.is_empty() {
+                    self.notice = tr(
+                        "No saves yet. Press S to save a workspace.",
+                        "还没有存档。选中副本后按 S 存档。",
+                    )
+                    .into();
+                } else {
+                    self.mode = Mode::History { entries, index: 0 };
+                }
+            }
+            Char('s' | 'a') if self.selected().is_none() => {
+                self.notice = tr(
+                    "Press N then Enter to create a workspace.",
+                    "先按 N 再回车，创建第一个副本。",
+                )
+                .into();
+            }
+            Char('s') => self.mode = Mode::Save(String::new()),
+            Char('a') => self.choose_agent(),
+            Char('t')
+                if self.command.is_empty()
+                    && !self.rows.is_empty()
+                    && self
+                        .rows
+                        .iter()
+                        .all(|row| row.task.work().join("Cargo.toml").is_file()) =>
+            {
+                self.mode = Mode::Test;
+            }
             Char('t') if self.command.is_empty() => {
                 self.notice = tr(
-                    "Start with: fon tui -- cargo test",
-                    "请用 fon tui -- cargo test 启动并指定检查命令。",
+                    "No check set. Start with fon tui -- YOUR_COMMAND",
+                    "未指定测试命令。请用 fon tui -- 你的测试命令 启动。",
                 )
                 .into()
             }
@@ -306,12 +382,25 @@ impl<'a> App<'a> {
             if self.busy() && !event::poll(Duration::from_millis(60))? {
                 continue;
             }
-            if let Event::Key(key) = event::read()? {
-                match self.key(key) {
+            match event::read()? {
+                Event::Key(key) => match self.key(key) {
                     Ok(true) => return Ok(()),
-                    Err(e) => self.notice = e.to_string(),
+                    Ok(false) if self.launch.is_some() => return Ok(()),
+                    Err(e) => {
+                        self.notice = e.to_string();
+                        self.mode = Mode::Browse;
+                    }
                     _ => (),
-                }
+                },
+                Event::Paste(text) if !self.too_small => match &mut self.mode {
+                    Mode::Save(value) => actions::append(value, &text, 48),
+                    Mode::Custom(value) => actions::append(value, &text, 4096),
+                    Mode::Name { input, .. } | Mode::Restore { input, .. } => {
+                        actions::append_id(input, &text)
+                    }
+                    _ => (),
+                },
+                _ => (),
             }
         }
     }
@@ -325,7 +414,7 @@ impl Drop for App<'_> {
     }
 }
 
-pub fn run(root: &Path, sample: bool, cmd: &[&str]) -> Result<()> {
+fn session<T>(run: impl FnOnce(&mut ratatui::DefaultTerminal) -> Result<T>) -> Result<T> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err(tr(
             "Open an interactive terminal to use 'fon tui'.",
@@ -333,6 +422,19 @@ pub fn run(root: &Path, sample: bool, cmd: &[&str]) -> Result<()> {
         )
         .into());
     }
+    let mut terminal = ratatui::try_init()?;
+    let _ = crossterm::execute!(io::stdout(), event::EnableBracketedPaste);
+    let result = run(&mut terminal);
+    let _ = crossterm::execute!(io::stdout(), event::DisableBracketedPaste);
+    ratatui::restore();
+    result
+}
+
+pub fn run(root: &Path, sample: bool, cmd: &[&str]) -> Result<()> {
+    project(root, sample, cmd, false).map(|_| ())
+}
+
+fn project(root: &Path, sample: bool, cmd: &[&str], from_home: bool) -> Result<bool> {
     let example;
     let (root, cmd) = if sample {
         println!(
@@ -348,12 +450,21 @@ pub fn run(root: &Path, sample: bool, cmd: &[&str]) -> Result<()> {
         (root, cmd)
     };
     let mut app = App::new(root, sample, cmd)?;
-    let result = ratatui::try_init()
-        .map_err(Into::into)
-        .and_then(|mut terminal| app.interact(&mut terminal));
-    ratatui::restore();
+    app.from_home = from_home;
+    loop {
+        session(|terminal| app.interact(terminal))?;
+        let Some(path) = app.launch.take() else {
+            break;
+        };
+        // Return the real console to the assistant, then rebuild the view from disk.
+        let name = app.selected().ok_or("No workspace")?.name.clone();
+        let result = actions::launch(root, &name, &path);
+        app.reload(false, &name)?;
+        app.logs = false;
+        app.notice = result.unwrap_or_else(|err| err.to_string());
+    }
     if sample {
         println!("{} {}", tr("Demo folder:", "演示目录"), root.display());
     }
-    result
+    Ok(app.back)
 }

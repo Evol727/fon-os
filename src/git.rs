@@ -45,7 +45,7 @@ pub fn output(cmd: &mut Command) -> Result<Vec<u8>> {
     Ok(result.stdout)
 }
 
-fn head(dir: &Path) -> Result<String> {
+pub fn head(dir: &Path) -> Result<String> {
     if !dir.join(".git").try_exists()? {
         return Err(tr(
             "Run from a Git repository root, or try 'fon demo'.",
@@ -126,7 +126,7 @@ pub fn checkout(root: &Path, dest: &Path, base: &str) -> Result<()> {
 
 // Snapshot file contents without changing the real index, HEAD, or refs.
 // Git keeps the resulting unreferenced objects until its regular garbage collection.
-fn snapshot(work: &Path, base: &str) -> Result<String> {
+pub fn snapshot(work: &Path, base: &str) -> Result<String> {
     directory(&work.join(".git"))?;
     let index = work
         .join(".git")
@@ -166,8 +166,17 @@ fn diff(dir: &Path) -> Command {
 }
 
 pub fn patch(work: &Path, base: &str, other: Option<&Path>) -> Result<Vec<u8>> {
-    let mut cmd = diff(work);
     let current = snapshot(work, base)?;
+    patch_from_tree(work, base, current, other)
+}
+
+pub fn patch_from_tree(
+    work: &Path,
+    base: &str,
+    current: String,
+    other: Option<&Path>,
+) -> Result<Vec<u8>> {
+    let mut cmd = diff(work);
     let mut left = base.to_owned();
     let mut right = current;
     if let Some(other) = other {
@@ -188,6 +197,46 @@ pub fn patch(work: &Path, base: &str, other: Option<&Path>) -> Result<Vec<u8>> {
         &right,
         "--",
     ]))
+}
+
+// Read the saved base into a brand new repository, even when the original has
+// moved on or has uncommitted edits. No remotes, branch changes or shared index.
+pub fn checkout_saved(root: &Path, dest: &Path, base: &str) -> Result<()> {
+    let format = if base.len() == 64 { "sha256" } else { "sha1" };
+    output(
+        command(root)
+            .args([
+                "init",
+                "--quiet",
+                &format!("--object-format={format}"),
+                "--",
+            ])
+            .arg(dest),
+    )?;
+    output(
+        command(dest)
+            .args([
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--depth=1",
+                "--no-recurse-submodules",
+                "--",
+            ])
+            .arg(root)
+            .arg(base),
+    )
+    .map_err(|e| {
+        format!(
+            "{} {e}",
+            tr(
+                "Could not read the saved base commit.",
+                "无法读取存档的起始提交。"
+            )
+        )
+    })?;
+    output(command(dest).args(["checkout", "--quiet", "--detach", base]))?;
+    Ok(())
 }
 
 #[derive(Default)]

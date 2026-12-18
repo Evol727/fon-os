@@ -1,38 +1,59 @@
 # Fon OS
 
-**Fork an unfinished coding task. Test both versions. Keep the patch you choose.**
+**Save your work before an AI edit. Restore it into a new copy without losing the current attempt.**
 
-[简体中文](README.zh-CN.md) · [Windows x64](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.2/fon-v0.1.0-alpha.2-windows-x86_64.zip) · [Linux x64](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.2/fon-v0.1.0-alpha.2-linux-x86_64.tar.gz) · [v0.1.0-alpha.2](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.2)
+[简体中文](README.zh-CN.md) · [Windows x64](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.3/fon-v0.1.0-alpha.3-windows-x86_64.zip) · [Linux x64](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.3/fon-v0.1.0-alpha.3-linux-x86_64.tar.gz) · [Release notes](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.3) · [Feedback](https://github.com/Evol727/fon-os/issues)
 
-Fon gives each coding attempt a separate local Git workspace. Fork an agent’s edits before it commits, compare the results in your terminal and decide what goes back into your project.
+**v0.1.0-alpha.3 · Save Point** is a preview for Windows and Linux. [Verify your download with SHA-256](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.3/SHA256SUMS).
+
+## Try it without an AI account
+
+Install Git and extract the archive. On Windows, double-click `tui.cmd` or open `fon.exe`. On Linux, run `./fon home`.
+
+**Press F2 for English or Simplified Chinese.** You can also select **Language / 语言** on Home and press Enter. The interface switches immediately, even while you are naming a save. Fon remembers the choice on this device. Project files, save titles and output from other tools keep their original text.
+
+![Fon OS project picker](docs/home.png)
+
+1. Press **D** for the shipping demo. Once the checks finish, B is selected.
+2. Press **S**, name the save and press Enter. A blank title gives you a quick save.
+3. Press **L**, pick the save with ↑ or ↓ and press Enter twice to restore it into C. You can keep working on A, B or C.
+4. Esc returns to the picker when you started from Home. Q exits.
+
+![Save history with two versions of the shipping rule](docs/saves.png)
+
+## Use an installed coding assistant
+
+Open a trusted local Git project with at least one commit and a clean working tree. Browse folders, press **P** to paste a path, or drop the project folder onto `tui.cmd` on Windows. Press **N** then Enter to make a copy.
+
+Press **A**, select Codex, Claude Code, Gemini CLI, OpenCode or a custom executable. Check the path and press **Y**. Fon saves the selected copy before starting the tool in that directory. If saving fails, the tool stays closed. Use your own CLI login and plan. Exit the assistant to review the diff. Press **L** to recover an earlier file state or **Enter** then **Y** to apply reviewed changes to the original.
+
+![Local assistant picker with available tools](docs/agents.png)
+
+> [!IMPORTANT]
+> Run trusted programs and repositories only. Commands retain your user permissions, environment and network access, including access to the original project. **There is no security sandbox.** A save cannot undo external actions.
+
+## Compare two fixes
 
 ![Fon showing two attempts at the same shipping rule, three test results and the selected patch](docs/tui.png)
 
 **What happens at exactly 50.00?** A lowers the free shipping threshold but still compares with `>`. B changes it to `>=`. The middle test catches the difference.
 
-## Try the dashboard
+Open the demo with **D** on the home screen or run `fon tui --demo` directly. Each run creates a fresh project. To revisit an old demo, open its printed directory from Home.
 
-Install Git, extract the archive for your platform and open a terminal in the extracted folder. No AI account needed.
-
-| Platform | Launch |
-| --- | --- |
-| Windows PowerShell | `.\fon.exe tui --demo` or double-click `tui.cmd` for Chinese |
-| Linux | `./fon tui --demo` |
-
-The demo creates a temporary project. With Cargo available, it runs three offline Rust tests in each copy. Without Cargo, it uses Git to check two literal source fragments and labels the result **Source check only**. The terminal prints the demo folder on exit.
+With Cargo available, the demo runs three offline Rust tests in each copy. Without Cargo, it uses Git to check two literal source fragments and labels the result **Source check only**. The terminal prints the demo folder on exit.
 
 Select A with ↑ and press Tab to inspect its output. Switch to B and press Tab again to see the fix. Enter opens a confirmation prompt. Only Y writes the patch into the temporary project.
 
 | Keys | Action |
 | --- | --- |
+| F2 | Switch languages without leaving your current screen |
 | ↑ / ↓ · Tab | Select a workspace and switch between diff and check output |
 | ← / → · PgUp / PgDn | Scroll by line or page |
 | N · F | Create a workspace or fork the selected one |
-| R · T | Reload files and clear old results, or rerun all checks |
+| S · L | Save a copy or load an earlier state into a fresh one |
+| A | Review the installed assistant and confirm with Y |
+| R · T | Reload files, or rerun checks. With no check configured in a Rust project, T offers to run `cargo test` after confirmation. |
 | ? · Q | Help or quit |
-
-> [!IMPORTANT]
-> Run trusted programs and repositories only. Commands retain your user permissions, environment and network access, including access to the original project. **There is no security sandbox.**
 
 ## Open your own project
 
@@ -42,20 +63,31 @@ The view reflects the last refresh. Checks run sequentially and retain up to 64 
 
 For the simpler Git-only example, run `fon demo --choose`.
 
-## What would you want to rewind?
+## Save and load
 
-We’re exploring named checkpoints so you could return to an earlier file state within a single attempt. [Tell us where you’d want to save a checkpoint](https://github.com/Evol727/fon-os/issues). This is an idea for a future release.
+```sh
+fon save A "first green build"
+fon saves
+fon load "first green build" B
+fon agents
+fon agent B codex
+```
 
-## Use your own agent
+- Each save under `.fon/saves` records the base commit, Git-visible file changes and the expected Git tree ID. Repeated titles create separate saves. Use the numeric ID to disambiguate them.
+- Loading always creates a new workspace. Fon verifies its Git tree before exposing it. Git's normal line-ending rules apply. Files ignored on addition, staging state, running processes and conversations stay outside the save.
+- The original repository must still contain the base commit. A dirty or newer original allows you to load old saves but prevents applying them. Back up the project and `.fon` together.
+- Home remembers up to five project paths. Del forgets the selected path. The list lives in `%LOCALAPPDATA%\fon\recent.txt` or `$XDG_STATE_HOME/fon/recent.txt` (default `~/.local/state/fon/recent.txt`). Set `FON_STATE_DIR` for a different directory.
+
+## Compare two assistant sessions from the command line
 
 Put `fon` on your PATH. Start in the root of a trusted Git project with an existing commit and a clean `git status`. This example assumes a Rust project and a separately installed Codex CLI. You can use another CLI or edit the directories shown by `fon list` yourself.
 
 ```sh
 fon new A
-fon run A -- codex
+fon agent A codex
 # Finish the session, leaving edits in A. No commit required.
 fon fork A B
-fon run B -- codex
+fon agent B codex
 # Ask for a different approach, then exit the session.
 fon compare A B -- cargo test
 fon diff A B
@@ -68,7 +100,8 @@ Read the whole patch from `fon diff B` before running **`fon apply B`**. It appl
 | Command | What it does |
 | --- | --- |
 | `fon new A` | Creates an independent, shallow local clone with no origin remote. |
-| `fon run A -- PROGRAM ARGS...` | Runs a foreground command in A and waits for it. |
+| `fon agent A codex [-- ARGS...]` | Saves A and runs the installed CLI with `FON_SAVE` set to the new save ID. |
+| `fon run A -- PROGRAM ARGS...` | Runs a foreground command in A without an automatic save. |
 | `fon fork A B` | Copies A's current Git-visible files to B, including new non-ignored files. |
 | `fon list` · `fon path A` | Lists attempts or prints an absolute working directory. |
 | `fon compare A B C` | Reports file and line counts against the shared base. Binary files count as files only. |
@@ -105,6 +138,8 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-Run `fon --help` for the command summary. Set `FON_LANG=zh` for Chinese or `FON_LANG=en` for English. To [report a bug](https://github.com/Evol727/fon-os/issues), include your OS, Git and Fon versions, and a small reproduction with dummy files. Remove private paths, credentials and project contents.
+Run `fon --help` for the command summary. `fon lang` shows the active language. `fon lang en` or `fon lang zh` saves it in `language.txt` alongside the recent projects list. Setting `FON_LANG=en` or `FON_LANG=zh` overrides that choice at startup without changing the file. The Windows launch scripts default to Chinese on first use.
+
+To [report a bug](https://github.com/Evol727/fon-os/issues), include your OS, Git and Fon versions, and a small reproduction with dummy files. Remove private paths, credentials and project contents.
 
 [Apache License 2.0](LICENSE)

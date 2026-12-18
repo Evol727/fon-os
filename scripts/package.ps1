@@ -31,7 +31,8 @@ $stream = [IO.File]::Create($tarPath)
 $gzip = [IO.Compression.GZipStream]::new($stream,[IO.Compression.CompressionLevel]::Optimal)
 $writer = [System.Formats.Tar.TarWriter]::new($gzip,[System.Formats.Tar.TarEntryFormat]::Ustar,$true)
 try {
-    foreach ($name in $docs + @('fon','docs/tui.png','docs/tui.zh-CN.png','docs/tui-log.zh-CN.png')) {
+    $screens = @(Get-ChildItem -LiteralPath (Join-Path $stage 'docs') -File -Filter '*.png' | ForEach-Object { "docs/$($_.Name)" })
+    foreach ($name in $docs + @('fon') + $screens) {
         $src = if ($name -eq 'fon') { $linux } else { Join-Path $stage $name }
         $entry = [System.Formats.Tar.UstarTarEntry]::new([System.Formats.Tar.TarEntryType]::RegularFile,$name)
         $entry.Mode = if ($name -eq 'fon') { 493 } else { 420 }

@@ -2,7 +2,7 @@
 setlocal
 chcp 65001 >nul
 cd /d "%~dp0"
-if not defined FON_LANG set "FON_LANG=zh"
+if not defined FON_DEFAULT_LANG set "FON_DEFAULT_LANG=zh"
 if exist "%~dp0fon.exe" (
   "%~dp0fon.exe" demo --choose
   if errorlevel 1 goto error
@@ -19,6 +19,6 @@ exit /b 0
 
 :error
 echo.
-echo Unable to start Fon. Please check Git and read README.md.
+echo Please check Git and see README.md. 请检查 Git 并参阅 README.zh-CN.md。
 pause
 exit /b 1
