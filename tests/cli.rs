@@ -462,6 +462,8 @@ fn assert_no_scratch(p: &Project) {
 
 fn script<'a>(windows: &'a str, linux: &'a str) -> Vec<&'a str> {
     if cfg!(windows) {
+        // Use .NET primitives in these scripts. PowerShell cmdlet discovery
+        // can try to inspect parent directories denied to an AppContainer.
         vec![
             "powershell.exe",
             "-NoProfile",
@@ -602,7 +604,7 @@ fn sandbox_timeout_discards_edits_and_continues_comparison() {
     ok(p.fon(&["new", "A"]));
     ok(p.fon(&["new", "B"]));
     let slow = script(
-        "[IO.File]::WriteAllText('note.txt','bad'); Start-Sleep -Seconds 15",
+        "[IO.File]::WriteAllText('note.txt','bad'); [Threading.Thread]::Sleep(15000)",
         "echo bad > note.txt; sleep 15",
     );
     let start = std::time::Instant::now();
@@ -626,7 +628,7 @@ fn sandbox_timeout_discards_edits_and_continues_comparison() {
         .env("FON_TIMEOUT_SECS", "3")
         .args(["--sandbox", "compare", "--json", "A", "B", "--"])
         .args(script(
-            "if ($env:FON_TASK -eq 'A') { Start-Sleep -Seconds 15 }",
+            "if ($env:FON_TASK -eq 'A') { [Threading.Thread]::Sleep(15000) }",
             "if test \"$FON_TASK\" = A; then sleep 15; fi",
         ))
         .output()
@@ -659,7 +661,7 @@ fn sandbox_isolates_files_secrets_and_network_and_imports_only_the_patch() {
         if ([IO.Directory]::Exists('.git') -or [IO.File]::Exists('local.private')) {{ exit 11 }}
         try {{ [IO.File]::ReadAllText('{root}\note.txt'); exit 12 }} catch {{}}
         try {{ [IO.File]::WriteAllText('{root}\.fon\tasks\B\work\denied.txt','x'); exit 13 }} catch {{}}
-        $tcp = New-Object Net.Sockets.TcpClient
+        $tcp = [Net.Sockets.TcpClient]::new()
         try {{ $tcp.Connect('127.0.0.1', {port}); exit 14 }} catch {{}}
         if ([IO.File]::ReadAllText('edit.txt') -ne 'pending') {{ exit 15 }}
         [IO.File]::WriteAllText("$env:TEMP\scratch",'temp')
@@ -721,14 +723,14 @@ fn sandbox_checks_agent_save_failure_rollback_and_reserved_paths() {
     };
     let id = ok(run(
         &["agent", "A"],
-        "Write-Output $env:FON_SAVE",
+        "[Console]::WriteLine($env:FON_SAVE)",
         "echo $FON_SAVE",
     ));
     let saves = ok(p.fon(&["saves"]));
     assert_eq!(saves.split_whitespace().next().unwrap(), id.trim());
     let out = run(
         &["compare", "--json", "A", "B"],
-        "Write-Output 'hidden'; if ($env:FON_TASK -eq 'B') { exit 7 }",
+        "[Console]::WriteLine('hidden'); if ($env:FON_TASK -eq 'B') { exit 7 }",
         "echo hidden; if test $FON_TASK = B; then exit 7; fi",
     );
     assert_eq!(out.status.code(), Some(1), "{out:?}");
