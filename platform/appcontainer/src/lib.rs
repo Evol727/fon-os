@@ -29,6 +29,13 @@ use windows_sys::Win32::{
     System::{JobObjects::*, Pipes::CreatePipe, Threading::*},
 };
 
+/// The low ten bits of a LANGID hold the primary language (LANG_CHINESE = 4).
+pub fn chinese_display_language() -> bool {
+    // SAFETY: GetUserDefaultUILanguage takes no parameters and returns a LANGID.
+    let lang = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
+    lang & 0x03ff == 4
+}
+
 fn check(ok: i32) -> io::Result<()> {
     if ok == 0 {
         Err(io::Error::last_os_error())

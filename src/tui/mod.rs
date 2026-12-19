@@ -1,6 +1,7 @@
 mod actions;
 mod demo;
 mod home;
+mod input;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -12,13 +13,65 @@ use crate::{
     save::Save,
     tr,
 };
+use actions::Assistant;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 pub use home::home;
+use input::{Controls, Target};
 use std::{
     io::{self, IsTerminal},
     path::{Path, PathBuf},
     time::Duration,
 };
+
+/// Only an explicit studio launch can offer Codex outside Fon's sandbox.
+/// An offline requirement from flags, the environment, or F3 always wins.
+#[derive(Clone, Copy)]
+pub struct Access {
+    commands: Policy,
+    offer_codex: bool,
+}
+
+impl From<Policy> for Access {
+    fn from(commands: Policy) -> Self {
+        Self {
+            commands,
+            offer_codex: false,
+        }
+    }
+}
+
+impl Access {
+    pub fn studio(mut commands: Policy) -> Result<Self> {
+        let offer_codex = commands == Policy::Host;
+        commands.enable()?;
+        Ok(Self {
+            commands,
+            offer_codex,
+        })
+    }
+
+    fn lock(&mut self) -> Result<()> {
+        self.commands.enable()?;
+        self.offer_codex = false;
+        Ok(())
+    }
+
+    fn label(self) -> String {
+        if let (true, Policy::Sandbox(limit)) = (self.offer_codex, self.commands) {
+            format!(
+                "{} {}{}",
+                tr(
+                    "Codex by consent · Other tools offline",
+                    "Codex 逐次确认联网 · 其他命令离线"
+                ),
+                limit.as_secs(),
+                tr("s", " 秒")
+            )
+        } else {
+            self.commands.label()
+        }
+    }
+}
 
 enum Status {
     Pending,
@@ -45,6 +98,16 @@ enum Mode {
         input: String,
     },
     Save(String),
+    Relay {
+        entries: Vec<crate::relay::Entry>,
+        offset: u16,
+        limit: u16,
+    },
+    Compose {
+        targets: Vec<String>,
+        index: usize,
+        text: String,
+    },
     History {
         entries: Vec<Save>,
         index: usize,
@@ -58,12 +121,12 @@ enum Mode {
         index: usize,
     },
     Custom(String),
-    Start(PathBuf),
+    Start(Assistant),
 }
 
 struct App<'a> {
     root: &'a Path,
-    policy: Policy,
+    access: Access,
     sample: bool,
     command: &'a [&'a str],
     rows: Vec<Attempt>,
@@ -72,21 +135,29 @@ struct App<'a> {
     checking: bool,
     process: Option<Check>,
     logs: bool,
+    raw_demo: bool,
     scroll: u16,
     limit: u16,
     too_small: bool,
+    review_clipped: bool,
     mode: Mode,
     notice: String,
-    launch: Option<PathBuf>,
+    launch: Option<Assistant>,
     from_home: bool,
     back: bool,
+    controls: Controls,
 }
 
 impl<'a> App<'a> {
-    fn new(root: &'a Path, sample: bool, command: &'a [&'a str], policy: Policy) -> Result<Self> {
+    fn new(
+        root: &'a Path,
+        sample: bool,
+        command: &'a [&'a str],
+        access: impl Into<Access>,
+    ) -> Result<Self> {
         let mut app = Self {
             root,
-            policy,
+            access: access.into(),
             sample,
             command,
             rows: vec![],
@@ -95,14 +166,17 @@ impl<'a> App<'a> {
             checking: false,
             process: None,
             logs: false,
+            raw_demo: false,
             scroll: 0,
             limit: 0,
             too_small: false,
+            review_clipped: false,
             mode: Mode::Browse,
             notice: String::new(),
             launch: None,
             from_home: false,
             back: false,
+            controls: Controls::default(),
         };
         app.reload(!command.is_empty(), "")?;
         Ok(app)
@@ -156,7 +230,12 @@ impl<'a> App<'a> {
                 .map(Status::Done)
         } else {
             let cmd = execution::program(&row.task, &row.name, self.command);
-            match Check::start(self.policy, &row.task, cmd) {
+            match Check::start(
+                self.access.commands,
+                &row.task,
+                cmd,
+                execution::Purpose::Check { quiet: false },
+            ) {
                 Ok(process) => {
                     row.status = Status::Running;
                     self.process = Some(process);
@@ -193,7 +272,9 @@ impl<'a> App<'a> {
     }
 
     fn confirm(&self) -> Result<()> {
-        let row = self.selected().ok_or("No workspace")?;
+        let row = self
+            .selected()
+            .ok_or(tr("No workspace", "请先选择一个工作区。"))?;
         let fresh = Task::open(self.root, &row.name)?;
         if fresh.base != row.task.base {
             return Err(tr("Base changed. Refresh first.", "起点已变化，请先刷新。").into());
@@ -206,8 +287,13 @@ impl<'a> App<'a> {
         if key.kind == KeyEventKind::Release {
             return Ok(false);
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == Char('c') {
-            return Ok(true);
+        if key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
+        {
+            return Ok(
+                key.modifiers == KeyModifiers::CONTROL && matches!(key.code, Char('c' | 'C'))
+            );
         }
         if key.kind == KeyEventKind::Repeat
             && !matches!(
@@ -225,6 +311,17 @@ impl<'a> App<'a> {
         if self.too_small {
             self.mode = Mode::Browse;
             return Ok(matches!(code, Char('q' | 'Q') | Esc));
+        }
+        if code == F(3) && self.access.offer_codex {
+            self.access.lock()?;
+            if matches!(self.mode, Mode::Start(_)) {
+                self.mode = Mode::Browse;
+            }
+            self.notice = self.access.label();
+            return Ok(false);
+        }
+        if self.review_clipped && matches!(code, Char('y' | 'Y')) {
+            return Ok(false);
         }
         if !matches!(
             self.mode,
@@ -284,10 +381,7 @@ impl<'a> App<'a> {
             _ => (),
         }
         self.notice.clear();
-        let code = match code {
-            Char(c) => Char(c.to_ascii_lowercase()),
-            other => other,
-        };
+        let code = input::shortcut(code);
         match code {
             Char('q') | Esc => {
                 self.back = self.from_home && code == Esc;
@@ -307,6 +401,10 @@ impl<'a> App<'a> {
                 self.logs = !self.logs;
                 self.scroll = 0;
             }
+            Char('v') if self.sample => {
+                self.raw_demo = !self.raw_demo;
+                self.scroll = 0;
+            }
             Left | PageUp => {
                 self.scroll = self.scroll.saturating_sub(if code == Left { 1 } else { 8 })
             }
@@ -322,17 +420,18 @@ impl<'a> App<'a> {
                 self.notice = tr("Wait for checks to finish.", "请等本轮检查完成。").into()
             }
             F(3) => {
-                if self.policy == Policy::Host {
-                    self.policy.enable()?;
+                let host = self.access.commands == Policy::Host;
+                self.access.lock()?;
+                if host {
                     if self.sample {
-                        self.command = demo::command(self.root, self.policy);
+                        self.command = demo::command(self.root, self.access.commands);
                     }
                     let name = self.selected().map(|r| r.name.clone()).unwrap_or_default();
                     self.reload(false, &name)?;
                 }
                 self.notice = tr(
-                    "Offline sandbox on until exit. T reruns checks.",
-                    "已开启离线沙箱，退出前一直有效。按 T 重新检查。",
+                    "Offline sandbox on until exit. F8 reruns checks.",
+                    "已开启离线沙箱，退出前一直有效。按 F8 重新检查。",
                 )
                 .into();
             }
@@ -346,18 +445,19 @@ impl<'a> App<'a> {
                 let entries = Save::list(self.root)?;
                 if entries.is_empty() {
                     self.notice = tr(
-                        "No saves yet. Press S to save a workspace.",
-                        "还没有存档。选中副本后按 S 存档。",
+                        "No saves yet. Press F5 to save a workspace.",
+                        "还没有存档。选中副本后按 F5 存档。",
                     )
                     .into();
                 } else {
                     self.mode = Mode::History { entries, index: 0 };
                 }
             }
-            Char('s' | 'a') if self.selected().is_none() => {
+            F(9) if self.selected().is_some() => self.open_relay()?,
+            Char('s' | 'a') | F(9) if self.selected().is_none() => {
                 self.notice = tr(
-                    "Press N then Enter to create a workspace.",
-                    "先按 N 再回车，创建第一个副本。",
+                    "Press F4 then Enter to create a workspace.",
+                    "先点 F4 新建，再确认创建第一个副本。",
                 )
                 .into();
             }
@@ -392,9 +492,50 @@ impl<'a> App<'a> {
                     self.notice = tr("No patch to apply.", "当前没有可写回的改动。").into();
                 }
             }
+            Char(c) if !c.is_ascii() => {
+                self.notice = tr(
+                    "IME active? Use F5 Save, F6 Load or click below.",
+                    "输入法可能拦截字母。按 F5 存档、F6 读档，或点下方按钮。",
+                )
+                .into();
+            }
             _ => (),
         }
         Ok(false)
+    }
+
+    fn mouse(&mut self, event: event::MouseEvent) -> Option<KeyEvent> {
+        if self.too_small {
+            return None;
+        }
+        if matches!(
+            event.kind,
+            event::MouseEventKind::ScrollUp | event::MouseEventKind::ScrollDown
+        ) && !matches!(
+            self.mode,
+            Mode::Browse | Mode::History { .. } | Mode::Agents { .. } | Mode::Relay { .. }
+        ) {
+            return None;
+        }
+        match self.controls.hit(event)? {
+            Target::Key(code) => return Some(input::key_event(code)),
+            Target::Row(i) => match &mut self.mode {
+                Mode::Browse if i < self.rows.len() => {
+                    self.selected = i;
+                    self.scroll = 0;
+                    self.notice.clear();
+                }
+                Mode::History { entries, index } if i < entries.len() => *index = i,
+                Mode::Agents { paths, index } if i <= paths.len() => *index = i,
+                _ => (),
+            },
+            Target::Logs(logs) if matches!(self.mode, Mode::Browse) => {
+                self.logs = logs;
+                self.scroll = 0;
+            }
+            _ => (),
+        }
+        None
     }
 
     fn interact(&mut self, terminal: &mut ratatui::DefaultTerminal) -> Result<()> {
@@ -404,7 +545,14 @@ impl<'a> App<'a> {
             if self.busy() && !event::poll(Duration::from_millis(60))? {
                 continue;
             }
-            match event::read()? {
+            let event = match event::read()? {
+                Event::Mouse(mouse) => match self.mouse(mouse) {
+                    Some(key) => Event::Key(key),
+                    None => continue,
+                },
+                other => other,
+            };
+            match event {
                 Event::Key(key) => match self.key(key) {
                     Ok(true) => return Ok(()),
                     Ok(false) if self.launch.is_some() => return Ok(()),
@@ -416,6 +564,7 @@ impl<'a> App<'a> {
                 },
                 Event::Paste(text) if !self.too_small => match &mut self.mode {
                     Mode::Save(value) => actions::append(value, &text, 48),
+                    Mode::Compose { text: value, .. } => actions::append(value, &text, 512),
                     Mode::Custom(value) => actions::append(value, &text, 4096),
                     Mode::Name { input, .. } | Mode::Restore { input, .. } => {
                         actions::append_id(input, &text)
@@ -446,14 +595,18 @@ fn session<T>(run: impl FnOnce(&mut ratatui::DefaultTerminal) -> Result<T>) -> R
     }
     let mut terminal = ratatui::try_init()?;
     let _ = crossterm::execute!(io::stdout(), event::EnableBracketedPaste);
+    let mouse = crossterm::execute!(io::stdout(), event::EnableMouseCapture).is_ok();
     let result = run(&mut terminal);
+    if mouse {
+        let _ = crossterm::execute!(io::stdout(), event::DisableMouseCapture);
+    }
     let _ = crossterm::execute!(io::stdout(), event::DisableBracketedPaste);
     ratatui::restore();
     result
 }
 
-pub fn run(root: &Path, sample: bool, cmd: &[&str], mut policy: Policy) -> Result<()> {
-    project(root, sample, cmd, false, &mut policy).map(|_| ())
+pub fn run(root: &Path, sample: bool, cmd: &[&str], policy: Policy) -> Result<()> {
+    project(root, sample, cmd, false, &mut policy.into()).map(|_| ())
 }
 
 fn project(
@@ -461,7 +614,7 @@ fn project(
     sample: bool,
     cmd: &[&str],
     from_home: bool,
-    policy: &mut Policy,
+    access: &mut Access,
 ) -> Result<bool> {
     let example;
     let (root, cmd) = if sample {
@@ -473,22 +626,26 @@ fn project(
             )
         );
         example = demo::create()?;
-        (example.as_path(), demo::command(&example, *policy))
+        (example.as_path(), demo::command(&example, access.commands))
     } else {
         (root, cmd)
     };
-    let mut app = App::new(root, sample, cmd, *policy)?;
+    let mut app = App::new(root, sample, cmd, *access)?;
     app.from_home = from_home;
     loop {
         let result = session(|terminal| app.interact(terminal));
-        *policy = app.policy;
+        *access = app.access;
         result?;
-        let Some(path) = app.launch.take() else {
+        let Some(assistant) = app.launch.take() else {
             break;
         };
         // Return the real console to the assistant, then rebuild the view from disk.
-        let name = app.selected().ok_or("No workspace")?.name.clone();
-        let result = actions::launch(root, &name, &path, app.policy);
+        let name = app
+            .selected()
+            .ok_or(tr("No workspace", "请先选择一个工作区。"))?
+            .name
+            .clone();
+        let result = actions::launch(root, &name, assistant, app.access);
         app.reload(false, &name)?;
         app.logs = false;
         app.notice = result.unwrap_or_else(|err| err.to_string());

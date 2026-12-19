@@ -6,6 +6,7 @@ mod demo;
 mod execution;
 mod git;
 mod protection;
+mod relay;
 mod sandbox;
 mod save;
 mod settings;
@@ -31,11 +32,15 @@ fn help() {
             "Fon · Try changes in local Git workspaces
 
   fon home [FOLDER]                Open the project picker or a project
+  fon studio [FOLDER]              Offline tools, optional online Codex after confirmation
   fon lang [en|zh]                 Show or save the language. F2 switches in the UI.
   fon save A TITLE                 Save A's files, including Git-visible new files
   fon saves                        List saves, newest first
   fon load ID_OR_TITLE B           Restore to a NEW workspace B
   fon agents                       Find installed coding assistants
+  fon send A B TEXT                Send a conclusion from A to B
+  fon share A KEY VALUE            Publish a project memory entry from A
+  fon context B [--after ID]       Show B's messages and current memory as JSON
   fon agent A codex [-- ARGS...]   Save A, then start a trusted CLI in A
   fon tui [-- COMMAND ...]         Review workspaces and optional check results
   fon tui --demo                    Open the interactive shipping example
@@ -60,11 +65,15 @@ Without a sandbox, programs have host permissions. FON_LANG overrides saved lang
             "Fon · 在 Git 项目副本里试验
 
   fon home [目录]                  打开项目首页或指定的项目
+  fon studio [目录]                命令离线运行，另可逐次确认启动联网 Codex
   fon lang [en|zh]                 查看或设置语言。界面中按 F2 切换
   fon save A 名称                  保存 A 的文件进度
   fon saves                        查看存档，最新的在前
   fon load 编号或名称 B            读档到新副本 B
   fon agents                       查看可用的编程助手
+  fon send A B 内容                从 A 向 B 发送一条结论
+  fon share A 键 值                从 A 更新项目共享记忆
+  fon context B [--after 序号]      查看 B 的消息和当前共享记忆（JSON）
   fon agent A codex [-- 参数...]   先存档，再在 A 中启动可信的助手
   fon tui [-- 程序 参数...]         打开工作区面板，可附加测试命令
   fon tui --demo                    打开包邮规则的交互演示
@@ -146,7 +155,10 @@ fn run() -> Result<u8> {
     let root = env::current_dir()?;
     let args = env::args_os()
         .skip(1)
-        .map(|s| s.into_string().map_err(|_| "Expected UTF-8 arguments"))
+        .map(|s| {
+            s.into_string()
+                .map_err(|_| tr("Expected UTF-8 arguments", "命令参数必须能用 UTF-8 表示"))
+        })
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     let (policy, args) = sandbox::Policy::parse(&args)?;
@@ -156,6 +168,10 @@ fn run() -> Result<u8> {
         }
         ["home"] => tui::home(&root, None, policy)?,
         ["home", folder] if *folder != "--help" => tui::home(&root, Some(folder), policy)?,
+        ["studio"] => tui::home(&root, None, tui::Access::studio(policy)?)?,
+        ["studio", folder] if *folder != "--help" => {
+            tui::home(&root, Some(folder), tui::Access::studio(policy)?)?
+        }
         [] | ["--help" | "-h" | "help"] | [_, "--help"] => help(),
         ["--version" | "-V"] => println!("fon {}", env!("CARGO_PKG_VERSION")),
         ["lang"] => println!("{}", tr("en", "zh")),
@@ -195,6 +211,7 @@ fn run() -> Result<u8> {
             println!("{} → {}  {}", save.name, target, task.work().display());
         }
         ["agents"] => agent::list(),
+        ["send" | "share" | "context", ..] => relay::cli(&root, args)?,
         ["agent", name, tool] | ["agent", name, tool, "--", ..] => {
             let path = agent::resolve(tool).ok_or(tr(
                 "Cannot find that CLI. Try 'fon agents'.",
@@ -209,7 +226,7 @@ fn run() -> Result<u8> {
                 path.display(),
                 policy.label()
             );
-            let status = execution::status(policy, &task, cmd, false)?;
+            let status = execution::status(policy, &task, cmd, execution::Purpose::Task)?;
             return Ok(status
                 .code()
                 .and_then(|v| u8::try_from(v).ok())
@@ -251,7 +268,7 @@ fn run() -> Result<u8> {
             let task = Task::open(&root, name)?;
             eprintln!("{name} · {}", policy.label());
             let cmd = execution::program(&task, name, argv);
-            let status = execution::status(policy, &task, cmd, false)
+            let status = execution::status(policy, &task, cmd, execution::Purpose::Task)
                 .map_err(|e| format!("{}: {e}", argv[0]))?;
             return Ok(status
                 .code()

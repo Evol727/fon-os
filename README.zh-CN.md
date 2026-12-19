@@ -2,15 +2,45 @@
 
 **先存档，再让 AI 动手。用离线沙箱运行检查，随时从存档开一个新副本。**
 
-[English](README.md) · [Windows x64 下载](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.4/fon-v0.1.0-alpha.4-windows-x86_64.zip) · [Linux x64 下载](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.4/fon-v0.1.0-alpha.4-linux-x86_64.tar.gz) · [发行说明](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.4) · [反馈](https://github.com/Evol727/fon-os/issues)
+[English](README.md) · [Windows x64 下载](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.5/fon-v0.1.0-alpha.5-windows-x86_64.zip) · [Linux x64 下载](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.5/fon-v0.1.0-alpha.5-linux-x86_64.tar.gz) · [发行说明](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.5) · [反馈](https://github.com/Evol727/fon-os/issues)
 
-**v0.1.0-alpha.4 · 离线沙箱** 是面向 Windows 和 Linux 的预览版。下载后可用 [SHA-256 校验文件](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.4/SHA256SUMS)核对程序包。
+**v0.1.0-alpha.5 · 工作区协作** 是面向 Windows 和 Linux 的预览版。下载后可用 [SHA-256 校验文件](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.5/SHA256SUMS)核对程序包。
+
+## 工作区协作
+
+### 两个助手怎么交接工作
+
+先安装 Git。Windows 用户解压后双击 **[relay-demo.cmd](relay-demo.cmd)**，无需安装 Rust。Linux 用户安装 bubblewrap 后运行 `./fon --sandbox tui --demo`。等检查结束，选中 **B**，点 **F9 协作**。A 把包邮门槛 5000 分写进共享记忆，又单独告诉 B，恰好 50 元的订单仍会收运费。B 从共享记忆读取数字来生成自己的方案。整个演示使用临时项目，不需要联网或登录 AI。
+
+点「写结论」默认更新当前副本的项目共享笔记。按 **Tab** 切换为指定副本，输入一条结论后点「发送」。切到接收方，按 **F9** 即可查看。已经打开协作面板时，再按 F9 刷新。
+
+只有明确发送的内容才会记入协作记录。下次启动助手时，Fon 自动提供消息和共享记忆快照。助手需要支持读取这些数据，运行中的聊天不会自动插入新指令。详见[命令、脚本与安全边界](docs/relay.zh-CN.md)。
+
+### 常用操作
+
+运行 `fon studio` 打开工作台。单击首页的「体验包邮演示」，等检查结束后点「存档」，输入标题或直接确认。点「读档」，选择记录并确认新副本名称。原副本会保留。
+
+| 操作 | 按钮和功能键 | 字母快捷键 |
+| --- | --- | --- |
+| 新建副本 | F4 | N |
+| 存档 | F5 | S |
+| 读档到新副本 | F6 | L |
+| 选择助手 | F7 | A |
+| 重新检查 | F8 | T |
+
+中文输入法正在组词时，直接点按钮或按功能键即可。列表内滚轮切换选中项，详情区滚轮滚动正文。点击上方标签切换改动和日志。点「Esc 首页」返回项目列表。
+
+**在工作台里用 Codex**　打开可信且已提交的 Git 项目，点「新建」并确认，再点「助手」→「Codex」→「查看详情」。核对程序路径和副本。只有选择「仅允许本次」且自动存档成功，才会启动联网 Codex。退出助手后查看差异。写回原项目需要另行确认。
+
+**权限范围**　联网 Codex 在 Fon 的离线沙箱外使用本机账号，可能读取本机文件并把项目内容发送到云端。Fon 请求 Codex 使用 `workspace-write` 和 `on-request`，实际权限由 Codex 管理。Fon 的敏感路径过滤和超时限制不覆盖这次会话。首次使用时 Codex 可能要求你确认是否信任文件夹，只信任自己了解的项目。
+
+工作台里的其他助手、自定义程序和检查仍在离线沙箱内。按 **F3** 会关闭本次工作台的联网选项直到退出。显式使用 `--sandbox`、`--timeout` 或 `FON_SANDBOX=1` 启动也会保持纯离线。Fon 自己的 Git 管理操作仍在本机执行。[联网权限设计](docs/networking.zh-CN.md)
 
 ## 先试一次存档和读档
 
 安装 Git，解压程序包。Windows 双击 **`tui.cmd`**，Linux 在解压目录运行 `./fon home`。
 
-**按 F2 即可切换简体中文和 English。** 也可以在首页用方向键选中 **Language / 语言** 再按回车。切换时会保留正在输入的内容，下次打开会记住偏好。项目文件、存档名称和其他工具的输出保留原文。
+**按 F2 即可切换简体中文和英文。** 也可以在首页用方向键选中语言选项再按回车。切换时会保留正在输入的内容，下次打开会记住偏好。项目文件、存档名称和其他工具的输出保留原文。
 
 ![Fon 项目首页](docs/home.zh-CN.png)
 
@@ -32,7 +62,7 @@
 ![选择已安装的助手](docs/agents.zh-CN.png)
 
 > [!IMPORTANT]
-> **默认使用宿主权限。** 助手和测试可以读取环境变量、访问原项目和网络。运行离线工具前，可在首页或工作区按 **F3** 开启安全沙箱。存档不能撤销外部操作。
+> **普通入口 `fon home`、`tui.cmd` 默认使用宿主权限。** 助手和测试可以读取环境变量、访问原项目和网络。运行离线工具前，可在首页或工作区按 **F3** 开启安全沙箱。存档不能撤销外部操作。
 
 ## 离线安全沙箱
 
@@ -49,7 +79,7 @@ fon --sandbox compare --json A B -- findstr.exe /L hello result.txt
 - Linux 需要安装 bubblewrap（Ubuntu 可用 `sudo apt install bubblewrap`）并允许用户命名空间。可以试试 `fon --sandbox run A -- sh -c 'echo hello > result.txt'`。系统程序目录只读，工作目录为 `/work`，临时目录为 `/tmp`。
 - `run`、`agent`、`compare`、终端界面的助手和测试都使用同一规则。沙箱启动失败会停止执行。沙箱不联网，不接收交互输入，不传入本机登录凭据和任意环境变量。程序仍能读取 `FON_TASK`、`FON_BASE`，助手还会得到 `FON_SAVE`。需要联网、交互登录或依赖本机缓存的工具可能无法运行。
 - 每次命令都在临时目录运行。命令成功后，Fon 会校验文件，再将改动带回选中的副本。命令失败、取消、出现链接或保留路径、检测到副本被同时修改，都会放弃导入。写回原项目仍需另行确认。
-- **敏感路径保护**会排除 `.env`、`.env.*`、`.ssh`、`.aws`、`.npmrc`、常见凭据文件和 `.pem`、`.key`、`.pfx` 等密钥文件，即使它们已被 Git 跟踪。具体见[文件名匹配规则](https://github.com/Evol727/fon-os/blob/v0.1.0-alpha.4/src/protection.rs)。此外还排除 `.git` 和新增的忽略文件。沙箱内创建受保护的路径，或改动任何目录里的 `.gitignore`、`.gitattributes`，整次改动都不会导入。暂不支持 Git 过滤器属性，以及合计超过 8 MiB 的 Git 规则文件。
+- **敏感路径保护**会排除 `.env`、`.env.*`、`.ssh`、`.aws`、`.npmrc`、常见凭据文件和 `.pem`、`.key`、`.pfx` 等密钥文件，即使它们已被 Git 跟踪。具体见[文件名匹配规则](https://github.com/Evol727/fon-os/blob/v0.1.0-alpha.5/src/protection.rs)。此外还排除 `.git` 和新增的忽略文件。沙箱内创建受保护的路径，或改动任何目录里的 `.gitignore`、`.gitattributes`，整次改动都不会导入。暂不支持 Git 过滤器属性，以及合计超过 8 MiB 的 Git 规则文件。
 - **每条沙箱命令从启动起默认限时 300 秒**。在子命令前加 `--timeout 60` 就会开启沙箱并改为 60 秒。也可以用环境变量 `FON_TIMEOUT_SECS` 设置沙箱时限。只接受 1 到 86400 的整数秒，命令行参数优先。超时后停止执行，放弃改动并返回 124。比较多个副本时，该行记录 124，后续副本继续运行。宿主模式和 Git 准备阶段不计时。
 - 保护规则按名称匹配。写在其他文件内容或命令参数里的密钥仍可能被读取。本机副本、存档和差异也可能包含敏感文件，请把凭据放在项目外。强行关闭 Fon 可能在磁盘上留下临时副本。
 - 请使用可信的原仓库、Git 配置和系统工具。Fon 的 Git 操作在宿主上执行。系统对应用开放的资源仍可能可读，沙箱没有完整的 CPU、内存或磁盘配额。命令输出按文本处理，标准输出和错误各保留前 64 KiB。沙箱演示仅检查源码文本。
@@ -60,15 +90,19 @@ fon --sandbox compare --json A B -- findstr.exe /L hello result.txt
 
 **满 50 元包邮，刚好 50 元算不算？** A 改了金额，却还在用 `>`。B 把它改成 `>=`。左边那条 50.00 元的测试就能看出区别。
 
-在首页按 D，或直接运行 `fon tui --demo`。按 ↑ 选 A，再按 Tab 看[失败日志](docs/tui-log.zh-CN.png)。按 ↓ 切回 B 查看修复。演示中写回只会更改临时项目。
+在首页按 **D**，或直接运行 `fon tui --demo`。按 **↑** 选 A，它漏掉了刚好 50 元的订单。按 **↓** 切回 B，看看它怎样修好这个问题。演示中写回只会更改临时项目。
 
-有 Cargo 时，程序会离线运行三项 Rust 测试。没有 Cargo 时，界面会标注“仅检查源码文本”，用 Git 匹配两处代码。重新启动演示会生成新的临时项目。要继续原演示，可在退出时记下演示目录，再从首页打开这个目录。
+按 **Tab** 在改动和检查结果之间切换。演示默认用文字解释示例，按 **V** 可查看原始代码差异和日志，再按一次返回说明。
+
+普通模式下，安装了 Cargo 就会离线运行三项 Rust 测试。沙箱模式下或没有 Cargo 时，演示仅检查源码中的两处条件，界面会标注“仅检查源码文本”。重新启动演示会生成新的临时项目。要继续原演示，可在退出时记下演示目录，再从首页打开这个目录。
 
 | 按键 | 操作 |
 | --- | --- |
 | F2 | 在当前界面切换简体中文和英文 |
 | F3 | 开启离线沙箱，直到退出本次会话 |
-| ↑ / ↓、Tab | 选择副本、切换代码差异和测试输出 |
+| ↑ / ↓、Tab | 选择副本、切换改动和检查结果 |
+| V | 在演示说明和原文之间切换 |
+| F9 | 查看协作消息、刷新或写结论 |
 | ← / →、PgUp / PgDn | 按行或翻页查看 |
 | N、F | 新建副本、从当前副本分叉 |
 | S、L | 保存当前进度、从历史存档恢复到新副本 |
@@ -101,7 +135,7 @@ fon agent B codex
 
 ## 从命令行比较两种方案
 
-`fon lang` 显示当前语言。`fon lang en` 和 `fon lang zh` 分别保存英文和简体中文偏好，保存在最近项目记录旁的 `language.txt` 中。Windows 启动脚本首次默认中文。手动设置的环境变量 `FON_LANG` 会在启动时优先使用，不会改写已保存的偏好。
+`fon lang` 显示当前语言。`fon lang en` 和 `fon lang zh` 分别保存英文和简体中文偏好，保存在最近项目记录旁的 `language.txt` 中。Windows 启动脚本首次默认中文。直接启动 `fon.exe` 时，若未设置偏好，会根据 Windows 显示语言选择中文或英文。手动设置的环境变量 `FON_LANG` 会在启动时优先使用，不会改写已保存的偏好。
 
 先选一个小的练习项目。它需要有至少一次 Git 提交，且 `git status` 没有待提交的改动。先在解压目录打开 PowerShell，记住程序位置。
 

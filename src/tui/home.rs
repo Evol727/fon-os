@@ -1,5 +1,6 @@
 use super::{
     actions::{append, cycle},
+    input::{self, Controls, Target},
     project, session, tr,
     view::{ACTIVE, BG, BLUE, DIM, GOLD, INK, MINT, PANEL, at, clip, fill, safe, tail},
 };
@@ -82,8 +83,9 @@ enum Choice {
 }
 
 struct Home {
+    controls: Controls,
     cwd: PathBuf,
-    policy: Policy,
+    access: super::Access,
     recent: Recent,
     page: Page,
     index: usize,
@@ -124,8 +126,8 @@ impl Home {
             return Ok(None);
         }
         if key == F(3) {
-            self.policy.enable()?;
-            self.notice = self.policy.label();
+            self.access.lock()?;
+            self.notice = self.access.label();
             return Ok(None);
         }
         if let Page::Input(value) = &mut self.page {
@@ -162,13 +164,14 @@ impl Home {
             }
             return Ok(None);
         }
+        let key = input::shortcut(key);
         match key {
-            Char('q' | 'Q') => return Ok(Some(Choice::Exit)),
-            Char('d' | 'D') => return Ok(Some(Choice::Demo)),
-            Char('p' | 'P') => self.page = Page::Input(String::new()),
-            Char('h' | 'H') => {
+            Char('q') => return Ok(Some(Choice::Exit)),
+            Char('d') => return Ok(Some(Choice::Demo)),
+            Char('p') => self.page = Page::Input(String::new()),
+            Char('h') => {
                 let dir = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-                    .ok_or("No home folder")?;
+                    .ok_or(tr("No home folder", "无法确定用户主目录。"))?;
                 self.browse(dir.into())?;
             }
             _ => match &self.page {
@@ -224,7 +227,9 @@ impl Home {
         Ok(None)
     }
 
-    fn draw(&self, f: &mut Frame) {
+    fn draw(&mut self, f: &mut Frame) {
+        use KeyCode::*;
+        self.controls.clear();
         let size = f.area();
         fill(f, size, BG);
         if size.width < 60 || size.height < 16 {
@@ -253,7 +258,8 @@ impl Home {
             1,
             Line::from(vec![
                 " FON OS ".bg(MINT).fg(BG).bold(),
-                match self.policy {
+                match self.access.commands {
+                    _ if self.access.offer_codex => tr("   /   Studio", "   /   工作台"),
                     Policy::Host => tr("   /   Home", "   /   首页"),
                     Policy::Sandbox(_) => tr("   /   Sandbox", "   /   离线沙箱"),
                 }
@@ -267,9 +273,14 @@ impl Home {
             ]),
         );
         at(f, inside, 1, super::view::language_hint());
+        self.controls.add(
+            Rect::new(inside.right() - 12, inside.y + 1, 12, 1),
+            Target::Key(F(2)),
+        );
         let mut row = |i: usize, y: u16, label: &str, hint: &str| {
             let on = self.index == i;
             let line = Rect::new(inside.x, inside.y + y, inside.width, 1);
+            self.controls.add(line, Target::Row(i));
             if on {
                 fill(f, line, ACTIVE);
             }
@@ -294,7 +305,7 @@ impl Home {
                     .right_aligned(),
             );
         };
-        let footer = match &self.page {
+        let footer: &[(KeyCode, &str)] = match &self.page {
             Page::Start => {
                 let space = if h >= 21 { 2 } else { 1 };
                 row(
@@ -313,8 +324,8 @@ impl Home {
                 row(
                     3,
                     5 + space * 3,
-                    "Language / 语言",
-                    tr("切换到简体中文", "Switch to English"),
+                    tr("Language / 语言", "界面语言"),
+                    tr("切换到简体中文", "切换到英文"),
                 );
                 let recent = 6 + space * MENU_ROWS as u16;
                 let slots = h.saturating_sub(recent + 4).max(1) as usize;
@@ -331,13 +342,13 @@ impl Home {
                     f,
                     inside,
                     3,
-                    Line::from(match self.policy {
+                    Line::from(match self.access.commands {
                         Policy::Host => tr(
                             "Trusted projects only. F3  Enable offline sandbox",
                             "请选择可信项目。按 F3 开启本次会话的离线沙箱。",
                         )
                         .into(),
-                        Policy::Sandbox(_) => self.policy.label(),
+                        Policy::Sandbox(_) => self.access.label(),
                     })
                     .fg(DIM),
                 );
@@ -347,7 +358,7 @@ impl Home {
                     recent,
                     Line::from(tr(
                         "RECENT   ·   Del forgets a path",
-                        "最近打开   ·   Del 移除记录",
+                        "最近打开   ·   按删除键移除记录",
                     ))
                     .fg(BLUE)
                     .bold(),
@@ -377,8 +388,8 @@ impl Home {
                             inside,
                             recent + 5,
                             Line::from(tr(
-                                "  N + Enter   Make a copy    A   Start an assistant",
-                                "  N + 回车  创建副本       A   启动编程助手",
+                                "  F4 + Enter  Make a copy    F7  Start an assistant",
+                                "  F4 + 回车  创建副本       F7  启动编程助手",
                             ))
                             .fg(INK),
                         );
@@ -387,17 +398,25 @@ impl Home {
                             inside,
                             recent + 6,
                             Line::from(tr(
-                                "  S           Save progress  L   Load a new copy",
-                                "  S         保存进度       L   读档到新副本",
+                                "  F5          Save progress  F6  Load a new copy",
+                                "  F5         保存进度       F6  读档到新副本",
                             ))
                             .fg(INK),
                         );
                     }
                 }
-                tr(
-                    "↑↓ Select   Enter Open   H Home folder   Q Quit",
-                    "↑↓ 选择    Enter 打开    H 用户目录    Q 退出",
-                )
+                if self.access.commands == Policy::Host {
+                    self.controls.add(
+                        Rect::new(inside.x, inside.y + 3, inside.width, 1),
+                        Target::Key(F(3)),
+                    );
+                }
+                &[
+                    (Enter, tr("Enter Open", "回车 打开")),
+                    (Char('h'), tr("H Home folder", "H 用户目录")),
+                    (Char('q'), tr("Q Quit", "Q 退出")),
+                    (F(3), tr("F3 Offline", "F3 仅离线")),
+                ]
             }
             Page::Folders { dir, items } => {
                 let slots = (h - 8) as usize;
@@ -432,10 +451,12 @@ impl Home {
                     3,
                     Line::from(tail(&safe(&dir.to_string_lossy()), width)).fg(BLUE),
                 );
-                tr(
-                    "↑↓ Select   Enter Open   ← Parent   P Path   Esc Back",
-                    "↑↓ 选择   Enter 打开   ← 上级   P 路径   Esc 返回",
-                )
+                &[
+                    (Enter, tr("Enter Open", "回车 打开")),
+                    (Left, tr("← Parent", "← 上级")),
+                    (Char('p'), tr("P Path", "P 路径")),
+                    (Esc, tr("Esc Back", "Esc 返回")),
+                ]
             }
             Page::Input(value) => {
                 at(
@@ -464,13 +485,16 @@ impl Home {
                     ))
                     .fg(DIM),
                 );
-                tr("Enter  Open    Esc  Cancel", "Enter  打开    Esc  取消")
+                &[
+                    (Enter, tr("Enter Open", "回车 打开")),
+                    (Esc, tr("Esc Cancel", "Esc 取消")),
+                ]
             }
         };
         let hint = if self.notice.is_empty() {
             tr(
-                "Local saves    /    Restore to a new copy    /    AI tools",
-                "本地存档    /    读档到新副本    /    编程助手",
+                "Click a row or use ↑ ↓ and Enter.",
+                "单击选项即可打开，也可以用方向键选择后按回车。",
             )
         } else {
             &self.notice
@@ -486,7 +510,22 @@ impl Home {
             }),
         );
         fill(f, Rect::new(area.x, area.y + h - 1, w, 1), PANEL);
-        at(f, inside, h - 1, Line::from(footer).fg(MINT));
+        self.controls.buttons(
+            f,
+            Rect::new(inside.x, inside.y + h - 1, inside.width, 1),
+            footer,
+        );
+    }
+
+    fn mouse(&mut self, mouse: event::MouseEvent) -> Option<KeyCode> {
+        match self.controls.hit(mouse)? {
+            Target::Key(key) => Some(key),
+            Target::Row(i) => {
+                self.index = i;
+                Some(KeyCode::Enter)
+            }
+            _ => None,
+        }
     }
 
     fn choose(&mut self) -> Result<Choice> {
@@ -494,7 +533,14 @@ impl Home {
             loop {
                 let size = terminal.draw(|f| self.draw(f))?.area;
                 let small = size.width < 60 || size.height < 16;
-                match event::read()? {
+                let event = match event::read()? {
+                    Event::Mouse(mouse) if !small => match self.mouse(mouse) {
+                        Some(code) => Event::Key(input::key_event(code)),
+                        None => continue,
+                    },
+                    other => other,
+                };
+                match event {
                     Event::Key(k)
                         if k.kind != KeyEventKind::Release
                             && !(k.kind == KeyEventKind::Repeat
@@ -506,7 +552,11 @@ impl Home {
                         {
                             return Ok(Choice::Exit);
                         }
-                        if small {
+                        if small
+                            || k.modifiers.intersects(
+                                KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER,
+                            )
+                        {
                             continue;
                         }
                         match self.key(k.code) {
@@ -530,10 +580,11 @@ impl Home {
     }
 }
 
-pub fn home(cwd: &Path, folder: Option<&str>, policy: Policy) -> Result<()> {
+pub fn home(cwd: &Path, folder: Option<&str>, access: impl Into<super::Access>) -> Result<()> {
     let mut ui = Home {
+        controls: Controls::default(),
         cwd: cwd.to_owned(),
-        policy,
+        access: access.into(),
         recent: Recent::read(settings::state_dir().map(|dir| dir.join("recent.txt"))),
         page: Page::Start,
         index: 0,
@@ -548,10 +599,10 @@ pub fn home(cwd: &Path, folder: Option<&str>, policy: Policy) -> Result<()> {
         };
         let result = match choice {
             Choice::Exit => return Ok(()),
-            Choice::Demo => project(cwd, true, &[], true, &mut ui.policy),
+            Choice::Demo => project(cwd, true, &[], true, &mut ui.access),
             Choice::Open(path) => git::head(&path).and_then(|_| {
                 ui.recent.remember(&path);
-                project(&path, false, &[], true, &mut ui.policy)
+                project(&path, false, &[], true, &mut ui.access)
             }),
         };
         ui.start();
@@ -575,8 +626,9 @@ mod tests {
         fs::create_dir_all(project.join(".git")).unwrap();
         let file = Some(root.join("state/recent.txt"));
         let mut ui = Home {
+            controls: Controls::default(),
             cwd: root.clone(),
-            policy: Policy::Host,
+            access: Policy::Host.into(),
             recent: Recent::read(file.clone()),
             page: Page::Start,
             index: 0,
@@ -589,25 +641,30 @@ mod tests {
             "FON OS",
             "F2",
             "F3",
-            "Language / 语言",
-            tr("切换到简体中文", "Switch to English"),
+            tr("Language / 语言", "界面语言"),
+            tr("切换到简体中文", "切换到英文"),
         ] {
             assert!(screen.contains(label), "Missing {label}: {screen}");
         }
+        let demo = ui.controls.click(Target::Row(2));
+        assert_eq!(demo.row, 7);
+        let key = ui.mouse(demo).unwrap();
+        assert!(matches!(ui.key(key).unwrap(), Some(Choice::Demo)));
+        ui.start();
         ui.key(KeyCode::F(3)).unwrap();
         ui.key(KeyCode::F(3)).unwrap();
-        assert!(matches!(ui.policy, Policy::Sandbox(_)));
-        ui.policy = Policy::parse(&["--sandbox", "--timeout", "45", "home"])
+        assert!(matches!(ui.access.commands, Policy::Sandbox(_)));
+        ui.access.commands = Policy::parse(&["--sandbox", "--timeout", "45", "home"])
             .unwrap()
             .0;
         ui.key(KeyCode::F(3)).unwrap();
         terminal.draw(|f| ui.draw(f)).unwrap();
-        assert!(format!("{}", terminal.backend()).contains("45s"));
+        assert!(format!("{}", terminal.backend()).contains(tr("45s", "45 秒")));
         ui.key(KeyCode::Enter).unwrap();
-        ui.key(KeyCode::Down).unwrap();
-        assert!(
-            matches!(ui.key(KeyCode::Enter).unwrap(),Some(Choice::Open(path)) if path==project)
-        );
+        terminal.draw(|f| ui.draw(f)).unwrap();
+        let item = ui.controls.click(Target::Row(1));
+        let key = ui.mouse(item).unwrap();
+        assert!(matches!(ui.key(key).unwrap(),Some(Choice::Open(path)) if path==project));
         ui.start();
         ui.key(KeyCode::Char('p')).unwrap();
         for c in "练习 Project".chars() {

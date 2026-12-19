@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.0-alpha.5](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.5) · Workspace Collaboration · 2026-12-19
+
+- F9 opens the workspace inbox and project memory. Task commands and assistants receive a bounded JSON snapshot and can publish a single explicit result on success. Offline tools exchange data without access to the host message store.
+
+- Click through the project picker, workspace list, saves, assistant picker and confirmation dialogs. F4 through F8 work alongside the original letter shortcuts.
+- Open `fon studio` for offline checks and an optional, separately confirmed Codex session outside Fon's sandbox. F3 locks the session offline. Existing explicit sandbox settings take precedence.
+- Use the Windows display language on first direct launch. View bilingual explanations of the shipping demo and switch to original code or logs with V.
+
 ## [0.1.0-alpha.4](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.4) · Offline Sandbox · 2026-12-18
 
 - Press F3 before a command, launch with `fon --sandbox home` or set `FON_SANDBOX=1` to use a temporary offline checkout. Windows uses AppContainer and a job object. Linux requires bubblewrap and user namespaces.

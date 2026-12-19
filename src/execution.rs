@@ -13,6 +13,9 @@ use std::{
 pub fn program(task: &Task, name: &str, argv: &[&str]) -> Command {
     let mut cmd = git::in_dir(argv[0], &task.work());
     cmd.args(&argv[1..])
+        .env_remove("FON_CONTEXT")
+        .env_remove("FON_OUTBOX")
+        .env_remove("FON_CLI")
         .env("FON_TASK", name)
         .env("FON_BASE", &task.base);
     cmd
@@ -40,26 +43,47 @@ impl Outcome {
 impl std::fmt::Display for Outcome {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Exited(status) if crate::settings::is_chinese() => match status.code() {
+                Some(code) => write!(f, "退出码 {code}"),
+                None => write!(f, "进程被系统中止"),
+            },
             Self::Exited(status) => write!(f, "{status}"),
             Self::TimedOut(limit) => write!(
                 f,
-                "{} ({}s) · {}",
+                "{} ({}{}) · {}",
                 tr("Sandbox timed out", "沙箱运行超时"),
                 limit.as_secs(),
+                tr("s", " 秒"),
                 tr("Changes discarded.", "已放弃本次改动。")
             ),
         }
     }
 }
 
-pub fn status(policy: Policy, task: &Task, mut cmd: Command, quiet: bool) -> Result<Outcome> {
+// Never deliver project messages to automatic tests or comparison commands.
+pub enum Purpose {
+    Task,
+    Check { quiet: bool },
+}
+
+pub fn status(policy: Policy, task: &Task, mut cmd: Command, purpose: Purpose) -> Result<Outcome> {
+    let quiet = matches!(purpose, Purpose::Check { quiet: true });
     if policy == Policy::Host {
         if quiet {
             cmd.stdout(Stdio::null()).stderr(Stdio::null());
         }
-        return Ok(Outcome::Exited(cmd.status()?));
+        let outbox = matches!(purpose, Purpose::Task)
+            .then(|| crate::relay::Outbox::new(task, &task.dir, &mut cmd))
+            .transpose()?;
+        let outcome = Outcome::Exited(cmd.status()?);
+        if let Some(outbox) = outbox.filter(|_| outcome.success()) {
+            if let Some(post) = outbox.take()? {
+                outbox.commit(post)?;
+            }
+        }
+        return Ok(outcome);
     }
-    let mut check = Check::start(policy, task, cmd)?;
+    let mut check = Check::start(policy, task, cmd, purpose)?;
     while !check.finished()? {
         thread::sleep(Duration::from_millis(10));
     }
@@ -94,6 +118,7 @@ pub struct Check {
 
 pub struct Report {
     pub success: bool,
+    pub outcome: Outcome,
     pub elapsed: Duration,
     pub text: String,
 }
@@ -106,17 +131,17 @@ fn capture(mut stream: impl Read + Send + 'static) -> JoinHandle<io::Result<Stri
         let rest = io::copy(&mut stream, &mut io::sink())?;
         let mut log = String::from_utf8_lossy(&bytes).into_owned();
         if rest > 0 {
-            log.push_str("\n[... output truncated ...]");
+            log.push_str(tr("\n[... output truncated ...]", "\n[输出过长，已截断]"));
         }
         Ok(log)
     })
 }
 
 impl Check {
-    pub fn start(policy: Policy, task: &Task, mut cmd: Command) -> Result<Self> {
+    pub fn start(policy: Policy, task: &Task, mut cmd: Command, purpose: Purpose) -> Result<Self> {
         let (child, stdout, stderr) = match policy {
             Policy::Sandbox(limit) => {
-                let (child, out, err) = Run::start(task, &cmd)?;
+                let (child, out, err) = Run::start(task, &cmd, matches!(purpose, Purpose::Task))?;
                 (Process::Sandbox(child, limit), capture(out), capture(err))
             }
             Policy::Host => {
@@ -126,9 +151,25 @@ impl Check {
                     .stderr(Stdio::piped())
                     .env("NO_COLOR", "1")
                     .spawn()
-                    .map_err(|e| format!("{} · {e}", cmd.get_program().to_string_lossy()))?;
-                let stdout = capture(child.stdout.take().ok_or("No stdout")?);
-                let stderr = capture(child.stderr.take().ok_or("No stderr")?);
+                    .map_err(|e| {
+                        format!(
+                            "{} {} · {e}",
+                            tr("Cannot start", "无法启动"),
+                            cmd.get_program().to_string_lossy()
+                        )
+                    })?;
+                let stdout = capture(
+                    child
+                        .stdout
+                        .take()
+                        .ok_or(tr("No stdout", "无法读取标准输出"))?,
+                );
+                let stderr = capture(
+                    child
+                        .stderr
+                        .take()
+                        .ok_or(tr("No stderr", "无法读取错误输出"))?,
+                );
                 (Process::Host(child), stdout, stderr)
             }
         };
@@ -161,9 +202,17 @@ impl Check {
     }
 
     fn collect(self) -> Result<(Outcome, String, String)> {
-        let status = self.status.ok_or("Process still running")?;
-        let stdout = self.stdout.join().map_err(|_| "stdout reader failed")??;
-        let stderr = self.stderr.join().map_err(|_| "stderr reader failed")??;
+        let status = self
+            .status
+            .ok_or(tr("Process still running", "程序仍在运行"))?;
+        let stdout = self
+            .stdout
+            .join()
+            .map_err(|_| tr("stdout reader failed", "读取标准输出失败"))??;
+        let stderr = self
+            .stderr
+            .join()
+            .map_err(|_| tr("stderr reader failed", "读取错误输出失败"))??;
         if status.success() {
             if let Process::Sandbox(run, _) = self.child {
                 run.import()?;
@@ -175,16 +224,14 @@ impl Check {
     pub fn finish(self) -> Result<Report> {
         let elapsed = self.start.elapsed();
         let (status, stdout, stderr) = self.collect()?;
-        let mut text = format!("{}\n{}", stdout.trim_end(), stderr.trim_end())
+        let text = format!("{}\n{}", stdout.trim_end(), stderr.trim_end())
             .trim()
             .to_owned();
-        if text.is_empty() {
-            text = tr("No output.", "命令没有输出。").into();
-        }
         Ok(Report {
             success: status.success(),
+            outcome: status,
             elapsed,
-            text: format!("{status}\n\n{text}"),
+            text,
         })
     }
 

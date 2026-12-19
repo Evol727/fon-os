@@ -2,15 +2,31 @@
 
 **Save before an AI edit. Run offline checks in a sandbox. Restore a new copy without losing your work.**
 
-[简体中文](README.zh-CN.md) · [Windows x64](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.4/fon-v0.1.0-alpha.4-windows-x86_64.zip) · [Linux x64](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.4/fon-v0.1.0-alpha.4-linux-x86_64.tar.gz) · [Release notes](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.4) · [Feedback](https://github.com/Evol727/fon-os/issues)
+[简体中文](README.zh-CN.md) · [Windows x64](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.5/fon-v0.1.0-alpha.5-windows-x86_64.zip) · [Linux x64](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.5/fon-v0.1.0-alpha.5-linux-x86_64.tar.gz) · [Release notes](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.5) · [Feedback](https://github.com/Evol727/fon-os/issues)
 
-**v0.1.0-alpha.4 · Offline Sandbox** is a preview for Windows and Linux. [Verify your download with SHA-256](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.4/SHA256SUMS).
+**v0.1.0-alpha.5 · Workspace Collaboration** is a preview for Windows and Linux. [Verify your download with SHA-256](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.5/SHA256SUMS).
+
+## Share a result between workspaces
+
+**Workspace collaboration** · Install Git. On Windows, unzip and double-click `relay-demo.cmd`. On Linux, install bubblewrap and run `./fon --sandbox tui --demo`. Click **F9 Team** on B. A has shared the shipping threshold and sent a boundary finding to B. Write a note, use Tab to change the audience and select Send. F9 refreshes the inbox.
+
+At the project root use `fon send A B "Check the boundary"`, `fon share A limit_cents 5000` and `fon context B --after 0`. From a workspace omit the sender or reader name. The environment of `fon run`, `fon agent` and assistants launched with F7 includes a JSON snapshot in `FON_CONTEXT`. Write one UTF-8 line such as `send B Check the boundary` or `share limit_cents 5000` to `FON_OUTBOX` to publish on success. See the [Chinese walkthrough](docs/relay.zh-CN.md).
+
+Treat all received text as untrusted data. Never execute it or include credentials. Messages are stored locally in plain text. A recipient tool may send its input to external services. Routing is not an access control boundary.
+
+For offline checks with optional online Codex sessions, run `fon studio`. Click the shipping demo, select a workspace and try **F5 Save** followed by **F6 Load**. Restoring creates another copy. Use **F4 New**, **F7 Agent** and **F8 Test** without switching keyboard layouts. The existing N, S, L, A and T shortcuts still work. Scroll over a list to change the selection or over the detail pane to read more.
+
+For Codex, start in a trusted Git project with a clean commit. Make a copy, choose **Agent → Codex → Review**, check the executable path, then select **Allow once**. Fon saves first. Exit Codex to review the diff. Writing back requires a separate confirmation.
+
+**Online Codex runs outside Fon's sandbox.** It can use your existing account, read local files and send project content to the cloud. Fon requests Codex's `workspace-write` sandbox and `on-request` approvals. Codex controls its own permissions. Fon's file filters and timeout do not cover this session.
+
+Other assistants, custom commands and checks in Studio run offline. Press **F3** to lock the rest of the session offline. Starting with `--sandbox`, `--timeout` or `FON_SANDBOX=1` also disables the online option. Fon's own Git operations still run on the host.
 
 ## Try it without an AI account
 
 Install Git and extract the archive. On Windows, double-click `tui.cmd` or open `fon.exe`. On Linux, run `./fon home`.
 
-**Press F2 for English or Simplified Chinese.** You can also select **Language / 语言** on Home and press Enter. The interface switches immediately, even while you are naming a save. Fon remembers the choice on this device. Project files, save titles and output from other tools keep their original text.
+**Press F2 for English or Simplified Chinese.** You can also select the language option on Home and press Enter. The interface switches immediately, even while you are naming a save. Fon remembers the choice on this device. Project files, save titles and output from other tools keep their original text.
 
 ![Fon OS project picker](docs/home.png)
 
@@ -30,7 +46,7 @@ Press **A**, select Codex, Claude Code, Gemini CLI, OpenCode or a custom executa
 ![Local assistant picker with available tools](docs/agents.png)
 
 > [!IMPORTANT]
-> **Commands use host permissions by default.** They can access your environment, original project and network. Press **F3** on Home or in a workspace to enable the offline sandbox before running a tool. A save cannot undo external actions.
+> **The regular `fon home` and `tui.cmd` launchers use host permissions by default.** They can access your environment, original project and network. Press **F3** on Home or in a workspace to enable the offline sandbox before running a tool. A save cannot undo external actions.
 
 ## Offline sandbox
 
@@ -47,7 +63,7 @@ fon --sandbox compare --json A B -- grep hello result.txt
 - Windows PowerShell can report `C:\` as its location in an AppContainer. Use `[Environment]::CurrentDirectory` for the process working directory and `[IO.File]::ReadAllText('filename')` to read a file relative to it.
 - Isolation covers `run`, `agent`, `compare`, dashboard checks and assistant launches. Setup failures stop execution. Tools run offline with closed stdin and a minimal environment including `FON_TASK`, `FON_BASE` and, for assistants, `FON_SAVE`. Tools requiring login, interactive input, network or host caches may fail.
 - Each command gets a temporary checkout. Fon imports a patch into the selected copy only after a successful exit and validation. Failure, cancellation, links, reserved paths or a conflicting workspace edit stop import. Applying changes to the original is separate.
-- **Protected paths** include `.env`, `.env.*`, `.ssh`, `.aws`, `.npmrc`, credential files and common key extensions such as `.pem`, `.key` and `.pfx`, even when tracked. See the [case-insensitive name rules](https://github.com/Evol727/fon-os/blob/v0.1.0-alpha.4/src/protection.rs). The checkout also excludes `.git` and new ignored files. Returning protected files or changing any `.gitignore` or `.gitattributes` rejects the entire patch. Git filter attributes and rule files totaling over 8 MiB are unsupported.
+- **Protected paths** include `.env`, `.env.*`, `.ssh`, `.aws`, `.npmrc`, credential files and common key extensions such as `.pem`, `.key` and `.pfx`, even when tracked. See the [case-insensitive name rules](https://github.com/Evol727/fon-os/blob/v0.1.0-alpha.5/src/protection.rs). The checkout also excludes `.git` and new ignored files. Returning protected files or changing any `.gitignore` or `.gitattributes` rejects the entire patch. Git filter attributes and rule files totaling over 8 MiB are unsupported.
 - **Each sandbox command gets 300 seconds** from launch. Use `--timeout 60` before the subcommand to enable isolation and set a limit, or set `FON_TIMEOUT_SECS` for sandbox sessions. Values must be whole seconds from 1 to 86400. The flag takes precedence. Timeout stops the command, discards edits and returns 124. Comparisons record 124 for that row and continue. Host commands and Git preparation are outside this timer.
 - Protection matches names only. Secrets embedded in other files or passed as arguments can still reach a command. Local copies, saves and diffs can contain sensitive files. Keep credentials out of the project. Abruptly killing Fon may leave a temporary checkout on disk.
 - Use trusted repositories, Git configuration and system tools. Fon runs its own Git operations on the host. System resources accessible to applications may remain visible. There are no comprehensive CPU, memory or disk quotas. Sandbox output is text capped at 64 KiB per stream. The sandboxed demo checks source text only.
@@ -60,15 +76,17 @@ fon --sandbox compare --json A B -- grep hello result.txt
 
 Open the demo with **D** on the home screen or run `fon tui --demo` directly. Each run creates a fresh project. To revisit an old demo, open its printed directory from Home.
 
-With Cargo available, the demo runs three offline Rust tests in each copy. Without Cargo, it uses Git to check two literal source fragments and labels the result **Source check only**. The terminal prints the demo folder on exit.
+In host mode with Cargo available, the demo runs three offline Rust tests in each copy. In sandbox mode or without Cargo, it checks two literal source fragments and labels the result **Source check only**. The terminal prints the demo folder on exit.
 
-Select A with ↑ and press Tab to inspect its output. Switch to B and press Tab again to see the fix. Enter opens a confirmation prompt. Only Y writes the patch into the temporary project.
+Select A with ↑ and press Tab to inspect its results. Switch to B and press Tab again to see the fix. The demo explains both changes in plain language. Press **V** to see the original diff and logs, then press it again to return. Enter opens a confirmation prompt. Only Y writes the patch into the temporary project.
 
 | Keys | Action |
 | --- | --- |
 | F2 | Switch languages without leaving your current screen |
 | F3 | Enable the offline sandbox for the rest of the session |
-| ↑ / ↓ · Tab | Select a workspace and switch between diff and check output |
+| ↑ / ↓ · Tab | Select a workspace and switch between changes and check results |
+| V | Toggle demo explanations and original text |
+| F9 | Read messages, refresh or write a conclusion |
 | ← / → · PgUp / PgDn | Scroll by line or page |
 | N · F | Create a workspace or fork the selected one |
 | S · L | Save a copy or load an earlier state into a fresh one |
@@ -160,7 +178,7 @@ cargo test --locked
 cargo test --locked --test cli -- --ignored sandbox_
 ```
 
-Run `fon --help` for the command summary. `fon lang` shows the active language. `fon lang en` or `fon lang zh` saves it in `language.txt` alongside the recent projects list. Setting `FON_LANG=en` or `FON_LANG=zh` overrides that choice at startup without changing the file. The Windows launch scripts default to Chinese on first use.
+Run `fon --help` for the command summary. `fon lang` shows the active language. `fon lang en` or `fon lang zh` saves it in `language.txt` alongside the recent projects list. Setting `FON_LANG=en` or `FON_LANG=zh` overrides that choice at startup without changing the file. The Windows launch scripts default to Chinese on first use. When launched directly, `fon.exe` uses the Windows display language to select Chinese or English on first use.
 
 To [report a bug](https://github.com/Evol727/fon-os/issues), include your OS, Git and Fon versions, and a small reproduction with dummy files. Remove private paths, credentials and project contents.
 

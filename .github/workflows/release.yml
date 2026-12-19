@@ -42,7 +42,7 @@ jobs:
           }
           & $exe demo
           if ($LASTEXITCODE -ne 0) { throw 'Demo failed' }
-          Compress-Archive -LiteralPath $exe,'demo.cmd','tui.cmd','docs','README.md','README.zh-CN.md','CHANGELOG.md','LICENSE' -DestinationPath "fon-$env:TAG-windows-x86_64.zip"
+          Compress-Archive -LiteralPath $exe,'demo.cmd','tui.cmd','relay-demo.cmd','docs','README.md','README.zh-CN.md','CHANGELOG.md','LICENSE' -DestinationPath "fon-$env:TAG-windows-x86_64.zip"
       - name: Check and package Linux binary
         if: runner.os == 'Linux'
         shell: bash

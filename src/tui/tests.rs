@@ -21,6 +21,208 @@ fn render(app: &mut App, w: u16, h: u16) -> TestBackend {
     terminal.backend().clone()
 }
 
+fn click(app: &mut App, target: Target) {
+    let event = app.controls.click(target);
+    if let Some(key) = app.mouse(event) {
+        assert!(!app.key(key).unwrap());
+    }
+}
+
+#[test]
+fn collaboration_routes_notes_and_messages_by_workspace() {
+    use KeyCode::*;
+    use Target::Key;
+    let root = demo::create().unwrap();
+    let mut app = App::new(&root, true, &[], Policy::Host).unwrap();
+    settle(&mut app);
+    render(&mut app, 60, 16);
+    click(&mut app, Key(F(9)));
+    let inbox = format!("{}", render(&mut app, 100, 28));
+    for label in [
+        "limit_cents",
+        "5000",
+        "A  → B",
+        tr("still costs extra", "仍然要付运费"),
+    ] {
+        assert!(inbox.contains(label), "{inbox}");
+    }
+    click(&mut app, Key(Enter));
+    render(&mut app, 60, 16);
+    click(&mut app, Key(Tab));
+    for c in "已修正边界".chars() {
+        press(&mut app, Char(c)).unwrap();
+    }
+    render(&mut app, 60, 16);
+    click(&mut app, Key(Enter));
+    press(&mut app, Up).unwrap();
+    press(&mut app, F(9)).unwrap();
+    let screen = format!("{}", render(&mut app, 100, 28));
+    assert!(
+        screen.contains("已修正边界") && screen.contains("B  → A"),
+        "{screen}"
+    );
+    assert!(!screen.contains(tr("still costs extra", "仍然要付运费")));
+    press(&mut app, Enter).unwrap();
+    for c in "reviewed".chars() {
+        press(&mut app, Char(c)).unwrap();
+    }
+    press(&mut app, Enter).unwrap();
+    press(&mut app, Down).unwrap();
+    press(&mut app, F(9)).unwrap();
+    let screen = format!("{}", render(&mut app, 100, 28));
+    assert!(
+        screen.contains("note-A") && screen.contains("reviewed"),
+        "{screen}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn studio_authorizes_only_the_selected_codex_launch() {
+    use KeyCode::*;
+    use Target::Key;
+    let strict = Policy::Sandbox(Duration::from_secs(17));
+    let forced = Access::studio(strict).unwrap();
+    assert!(!forced.offer_codex);
+    assert_eq!(forced.commands, strict);
+    let access = Access::studio(Policy::Host).unwrap();
+    assert!(matches!(access.commands, Policy::Sandbox(_)));
+    let root = demo::create().unwrap();
+    let mut app = App::new(&root, false, &[], access).unwrap();
+    settle(&mut app);
+    // Inject an inert path for UI tests. No installed CLI or account is required.
+    let path = root.join("codex.exe");
+    let choose = |app: &mut App| {
+        app.mode = Mode::Agents {
+            paths: crate::agent::TOOLS
+                .iter()
+                .map(|_| Some(path.clone()))
+                .collect(),
+            index: 0,
+        };
+        press(app, Enter).unwrap();
+    };
+    choose(&mut app);
+    assert!(matches!(app.mode, Mode::Start(Assistant::OnlineCodex(_))));
+    let prompt = format!("{}", render(&mut app, 80, 24));
+    assert!(
+        prompt.contains(tr("Y Allow once", "Y 仅允许本次")),
+        "{prompt}"
+    );
+    assert!(app.launch.is_none());
+    click(&mut app, Key(Esc));
+    assert!(app.launch.is_none());
+    choose(&mut app);
+    render(&mut app, 80, 24);
+    click(&mut app, Key(Char('y')));
+    let approved = app.launch.take().unwrap();
+    assert!(approved.settings(forced).is_err());
+    assert!(approved.settings(access).is_err()); // not the installed CLI
+    assert_eq!(
+        Assistant::Standard(path.clone())
+            .settings(access)
+            .unwrap()
+            .0,
+        access.commands
+    );
+    choose(&mut app);
+    assert!(app.launch.is_none());
+    press(&mut app, F(3)).unwrap();
+    assert!(!app.access.offer_codex);
+    assert!(matches!(app.mode, Mode::Browse));
+    press(&mut app, Char('y')).unwrap();
+    assert!(app.launch.is_none());
+    choose(&mut app);
+    assert!(matches!(app.mode, Mode::Start(Assistant::Standard(_))));
+    app.mode = Mode::Start(Assistant::Standard(PathBuf::from("p".repeat(900))));
+    render(&mut app, 60, 16);
+    assert!(app.review_clipped);
+    press(&mut app, Char('y')).unwrap();
+    assert!(app.launch.is_none());
+    assert!(Save::list(&root).unwrap().is_empty());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn input_methods_and_pointer_work_without_caps_lock() {
+    use KeyCode::*;
+    use Target::{Key, Logs, Row};
+    let root = demo::create().unwrap();
+    let mut app = App::new(&root, true, &[], Policy::Host).unwrap();
+    settle(&mut app);
+    for key in [Char('s'), Char('S'), Char('ｓ'), Char('Ｓ'), F(5)] {
+        press(&mut app, key).unwrap();
+        assert!(matches!(app.mode, Mode::Save(_)));
+        press(&mut app, Esc).unwrap();
+    }
+    let mut release = input::key_event(Char('s'));
+    release.kind = KeyEventKind::Release;
+    app.key(release).unwrap();
+    app.key(KeyEvent::new(F(4), KeyModifiers::ALT)).unwrap();
+    assert!(matches!(app.mode, Mode::Browse));
+    for (w, h) in [(60, 16), (80, 24), (104, 28)] {
+        let screen = format!("{}", render(&mut app, w, h));
+        for label in ["F4", "F5", "F6", "F7", "F8", tr("Enter Apply", "回车 写回")] {
+            assert!(screen.contains(label), "{screen}");
+        }
+        click(&mut app, Row(0));
+        assert_eq!(app.selected, 0);
+        let mut wheel = app.controls.click(Row(0));
+        wheel.kind = event::MouseEventKind::ScrollDown;
+        let key = app.mouse(wheel).unwrap();
+        app.key(key).unwrap();
+        assert_eq!(app.selected, 1);
+        click(&mut app, Logs(true));
+        assert!(app.logs);
+        click(&mut app, Logs(false));
+        assert!(!app.logs);
+        let behind = app.controls.click(Key(F(5)));
+        click(&mut app, Key(F(7)));
+        render(&mut app, w, h);
+        assert!(app.mouse(behind).is_none());
+        click(&mut app, Row(4));
+        click(&mut app, Key(Enter));
+        assert!(matches!(app.mode, Mode::Custom(_)));
+        for c in "git".chars() {
+            press(&mut app, Char(c)).unwrap();
+        }
+        render(&mut app, w, h);
+        let review = app.controls.click(Key(Enter));
+        click(&mut app, Key(Enter));
+        render(&mut app, w, h);
+        assert_ne!(app.controls.hit(review), Some(Key(Char('y'))));
+        click(&mut app, Key(Esc));
+        assert!(app.launch.is_none());
+        render(&mut app, w, h);
+        click(&mut app, Key(Enter));
+        assert!(matches!(app.mode, Mode::Confirm));
+        render(&mut app, w, h);
+        click(&mut app, Key(Esc));
+    }
+    render(&mut app, 80, 24);
+    click(&mut app, Key(F(5)));
+    let title = "输入法 slＳ";
+    for c in title.chars() {
+        press(&mut app, Char(c)).unwrap();
+    }
+    press(&mut app, F(6)).unwrap();
+    assert!(matches!(&app.mode,Mode::Save(s) if s==title));
+    render(&mut app, 80, 24);
+    click(&mut app, Key(Enter));
+    assert_eq!(Save::list(&root).unwrap()[0].name, title);
+    render(&mut app, 80, 24);
+    click(&mut app, Key(F(6)));
+    render(&mut app, 80, 24);
+    click(&mut app, Row(0));
+    click(&mut app, Key(Enter));
+    render(&mut app, 80, 24);
+    click(&mut app, Key(Enter));
+    settle(&mut app);
+    assert_eq!(app.selected().unwrap().name, "C");
+    assert_eq!(app.rows.len(), 3);
+    fs::remove_dir_all(&root).unwrap();
+}
+
 #[test]
 fn navigate_checks_and_protect_reviewed_patch() {
     use KeyCode::*;
@@ -30,11 +232,23 @@ fn navigate_checks_and_protect_reviewed_patch() {
     assert!(matches!(&app.rows[0].status, Status::Done(s) if !s.success));
     assert!(matches!(&app.rows[1].status, Status::Done(s) if s.success));
     assert_eq!(app.selected().unwrap().name, "B");
+    let screen = format!("{}", render(&mut app, 100, 29));
+    assert!(
+        screen.contains(tr("Exactly 50.00 qualifies", "刚好 50 元也能包邮")),
+        "{screen}"
+    );
+    assert!(!screen.contains("pub fn free_shipping"));
+    press(&mut app, Char('v')).unwrap();
     assert!(format!("{}", render(&mut app, 100, 29)).contains("cents >= threshold"));
+    press(&mut app, Char('v')).unwrap();
     press(&mut app, Up).unwrap();
     assert_eq!(app.selected().unwrap().name, "A");
+    assert!(
+        format!("{}", render(&mut app, 80, 24)).contains(tr("still costs extra", "仍要付运费"))
+    );
     press(&mut app, Tab).unwrap();
     assert!(app.logs);
+    assert!(format!("{}", render(&mut app, 80, 24)).contains(tr("Strictly greater", "未包含等于")));
     press(&mut app, Down).unwrap();
     press(&mut app, Enter).unwrap();
     assert!(matches!(app.mode, Mode::Confirm));
@@ -49,6 +263,7 @@ fn navigate_checks_and_protect_reviewed_patch() {
     press(&mut app, Char('r')).unwrap();
     settle(&mut app);
     assert!(matches!(&app.rows[1].status, Status::Ready));
+    assert!(format!("{}", render(&mut app, 100, 29)).contains("another edit"));
     press(&mut app, Enter).unwrap();
     press(&mut app, Char('Y')).unwrap();
     assert_eq!(current().trim(), "// another edit");
@@ -72,7 +287,7 @@ fn empty_and_small_frames_block_invisible_actions() {
     press(&mut app, Esc).unwrap();
     press(&mut app, F(3)).unwrap();
     press(&mut app, F(3)).unwrap();
-    assert!(matches!(app.policy, Policy::Sandbox(_)));
+    assert!(matches!(app.access.commands, Policy::Sandbox(_)));
     assert!(format!("{}", render(&mut app, 80, 20)).contains(tr("Sandbox", "安全沙箱")));
     press(&mut app, Char('n')).unwrap();
     render(&mut app, 20, 10);

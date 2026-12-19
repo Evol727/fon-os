@@ -78,13 +78,16 @@ pub fn show(interactive: bool, policy: crate::sandbox::Policy) -> Result<()> {
         Ok(fs::read_to_string(path)?.replace("\r\n", "\n"))
     };
     if read(&fork)? != read(&edit)? {
-        return Err("Fork verification failed".into());
+        return Err(tr("Fork verification failed.", "分叉后的文件与原副本不一致。").into());
     }
     fs::write(&fork, read(&fork)?.replace("debug=true", "debug=false"))?;
 
     println!(
-        "\n   {}    name=demo    debug=true\n   A       name=Fon     debug=true\n   B       name=Fon     debug=false\n",
-        tr("Base", "原版")
+        "{}",
+        tr(
+            "\n   Base    name=demo    debug=true\n   A       name=Fon     debug=true\n   B       name=Fon     debug=false\n",
+            "\n   原版    应用名 demo    调试开启\n   A       应用名 Fon     调试开启\n   B       应用名 Fon     调试关闭\n"
+        )
     );
     println!(
         "{}",
@@ -127,7 +130,11 @@ pub fn show(interactive: bool, policy: crate::sandbox::Policy) -> Result<()> {
         .into());
     }
     if read(&file)? != original || read(&edit)? != "name=Fon\ndebug=true\n" {
-        return Err("Workspace verification failed".into());
+        return Err(tr(
+            "Workspace verification failed.",
+            "副本校验失败，原始文件或方案 A 发生变化。",
+        )
+        .into());
     }
     println!(
         "\n{}",
@@ -161,7 +168,11 @@ pub fn show(interactive: bool, policy: crate::sandbox::Policy) -> Result<()> {
     selected.apply(&root, true)?;
     selected.apply(&root, false)?;
     if read(&file)? != read(&selected.work().join("app.ini"))? {
-        return Err("Apply verification failed".into());
+        return Err(tr(
+            "Apply verification failed.",
+            "写回后文件内容与所选方案不一致。",
+        )
+        .into());
     }
     println!("\n{}\n{}", file.display(), read(&file)?);
     Ok(())

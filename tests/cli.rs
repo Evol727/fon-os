@@ -220,12 +220,15 @@ fn compare_reports_both_results_and_diff_is_directional() {
     assert!(diff.contains("-alpha\n+bravo"), "{diff}");
     assert!(!diff.contains("-original"));
     assert!(ok(p.fon(&["diff", "B", "A"])).contains("-bravo\n+alpha"));
-    assert!(
-        ok(p.fon(&["compare", "A", "B", "--", "git", "status", "--short"]))
-            .matches("PASS")
-            .count()
-            == 2
-    );
+    for (lang, verdict) in [("zh", "通过"), ("en", "PASS")] {
+        let comparison = ok(p
+            .command()
+            .env("FON_LANG", lang)
+            .args(["compare", "A", "B", "--", "git", "status", "--short"])
+            .output()
+            .unwrap());
+        assert_eq!(comparison.matches(verdict).count(), 2, "{comparison}");
+    }
     assert!(ok(p.fon(&["compare", "--json", "A", "B"])).contains(r#""exit_code":null"#));
     assert_eq!(
         fs::read_to_string(p.0.join("note.txt")).unwrap().trim(),
@@ -324,9 +327,34 @@ fn ignored_local_file_is_not_overwritten() {
 #[test]
 fn demo_runs_real_checks_outside_the_callers_project() {
     let p = Project::new("demo");
-    let demo = ok(p.fon(&["demo"]));
+    let demo = ok(p
+        .command()
+        .env("FON_LANG", "en")
+        .arg("demo")
+        .output()
+        .unwrap());
     assert!(demo.contains("FAIL (1)") && demo.contains("PASS"), "{demo}");
     assert!(demo.trim_end().ends_with("name=Fon\ndebug=false"));
+    let zh = ok(p
+        .command()
+        .env("FON_LANG", "zh")
+        .arg("demo")
+        .output()
+        .unwrap());
+    for label in [
+        "工作区",
+        "检查结果",
+        "文件数",
+        "新增行",
+        "删除行",
+        "失败 (1)",
+        "通过",
+    ] {
+        assert!(zh.contains(label), "{zh}");
+    }
+    for label in ["WORKSPACE", "CHECK", "FAIL", "PASS", "FILES", "REMOVED"] {
+        assert!(!zh.contains(label), "{zh}");
+    }
     assert!(!p.0.join(".fon").exists());
     assert!(p.git(&["status", "--porcelain"]).is_empty());
 }
@@ -474,6 +502,276 @@ fn script<'a>(windows: &'a str, linux: &'a str) -> Vec<&'a str> {
     } else {
         vec!["/bin/bash", "-c", linux]
     }
+}
+
+#[test]
+fn relay_is_scoped_ordered_and_survives_only_the_correct_workspace() {
+    let p = Project::new("relay");
+    let other = Project::new("other");
+    for project in [&p, &other] {
+        ok(project.fon(&["new", "A"]));
+        ok(project.fon(&["new", "B"]));
+    }
+    ok(p.fon(&["new", "C"]));
+    let payload = r#"提示 "quote" \path $(touch EXECUTED) & echo 1 > EXECUTED"#;
+    assert_eq!(ok(p.fon(&["send", "A", "B", payload])).trim(), "1");
+    ok(p.fon(&["share", "A", "price", "old"]));
+    ok(p.fon(&["share", "B", "price", "new"]));
+    let nested = p.work("A").join("nested");
+    fs::create_dir(&nested).unwrap();
+    ok(p.command()
+        .current_dir(&nested)
+        .args(["send", "B", "follow-up"])
+        .output()
+        .unwrap());
+    assert!(
+        !p.command()
+            .current_dir(&nested)
+            .args(["send", "C", "B", "forged"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let all = ok(p.fon(&["context", "B"]));
+    assert!(
+        all.contains(r#""seq":1,"from":"A""#) && all.contains(r#"\"quote\" \\path"#),
+        "{all}"
+    );
+    assert!(all.contains(r#""price":{"seq":3,"from":"B""#) && !all.contains("\"old\""));
+    assert!(all.find("quote").unwrap() < all.find("follow-up").unwrap());
+    let after = ok(p.fon(&["context", "B", "--after", "1"]));
+    assert!(!after.contains("quote") && after.contains("follow-up") && after.contains("new"));
+    let third = ok(p.fon(&["context", "C"]));
+    assert!(third.contains(r#""messages":[]"#) && third.contains("price"));
+    let foreign = ok(other.fon(&["context", "B"]));
+    assert!(!foreign.contains("price") && !foreign.contains("follow-up"));
+    assert_ne!(foreign.split('"').nth(5), all.split('"').nth(5));
+    let output = ok(p
+        .command()
+        .args(["run", "B", "--"])
+        .args(script(
+            "[Console]::Write($env:FON_CONTEXT)",
+            r#"printf '%s' "$FON_CONTEXT""#,
+        ))
+        .output()
+        .unwrap());
+    assert!(output.contains("EXECUTED"));
+    assert!(!p.work("B").join("EXECUTED").exists());
+    ok(p.command()
+        .env("FON_CONTEXT", "parent")
+        .env("FON_OUTBOX", "parent")
+        .args(["compare", "--json", "A", "B", "--"])
+        .args(script(
+            "if ($env:FON_CONTEXT -or $env:FON_OUTBOX -or $env:FON_CLI) {exit 25}",
+            r#"test -z "$FON_CONTEXT$FON_OUTBOX$FON_CLI""#,
+        ))
+        .output()
+        .unwrap());
+    ok(p.fon(&["discard", "B"]));
+    ok(p.fon(&["new", "B"]));
+    let replaced = ok(p.fon(&["context", "B"]));
+    assert!(replaced.contains(r#""messages":[]"#) && replaced.contains("price"));
+    assert!(!p.work("B").join("EXECUTED").exists());
+    assert!(p.git(&["status", "--porcelain"]).is_empty());
+}
+
+#[test]
+fn relay_concurrent_writers_never_replace_records() {
+    let p = Project::new("parallel relay");
+    for name in ["A", "B", "C"] {
+        ok(p.fon(&["new", name]));
+    }
+    let children = (0..16)
+        .map(|i| {
+            let name = if i % 2 == 0 { "A" } else { "C" };
+            p.command()
+                .args(["send", name, "B", &format!("post-{i:02}")])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    let mut seqs = children
+        .into_iter()
+        .map(|c| {
+            ok(c.wait_with_output().unwrap())
+                .trim()
+                .parse::<usize>()
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    seqs.sort_unstable();
+    assert_eq!(seqs, (1..=16).collect::<Vec<_>>());
+    let result = ok(p.fon(&["context", "B"]));
+    let mut previous = 0;
+    for n in 1..=16 {
+        let offset = result.find(&format!("\"seq\":{n},")).unwrap();
+        assert!(offset > previous);
+        previous = offset;
+        assert_eq!(result.matches(&format!("post-{:02}", n - 1)).count(), 1);
+    }
+}
+
+#[test]
+fn relay_rejects_unsafe_input_and_limits_launch_snapshot() {
+    let p = Project::new("relay validation");
+    for name in ["A", "B"] {
+        ok(p.fon(&["new", name]));
+    }
+    for args in [
+        ["send", "A", "../B", "escape"],
+        ["send", "unknown", "B", "spoof"],
+        ["send", "A", "B", "line\nsend A more"],
+        ["send", "A", "B", "\x1b[2J"],
+        ["send", "A", "B", "OPENAI_API_KEY=test-value"],
+        ["share", "A", "token", "test-value"],
+        ["share", "A", "__proto__", "oops"],
+        ["share", "A", "x", "   "],
+        ["share", "A", "x", "-----BEGIN RSA PRIVATE KEY-----"],
+        ["send", "A", "B", &"x".repeat(2049)],
+    ] {
+        let output = p.fon(&args);
+        assert!(!output.status.success(), "{args:?}");
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("test-value"));
+    }
+    assert!(ok(p.fon(&["context", "B"])).contains(r#""cursor":0"#));
+    for i in 0..8 {
+        ok(p.fon(&["send", "A", "B", &format!("item-{i}-{}", "a".repeat(2000))]));
+    }
+    let mut cmd = p.command();
+    let out = ok(cmd
+        .args(["run", "B", "--"])
+        .args(script(
+            "[Console]::Write($env:FON_CONTEXT)",
+            r#"printf '%s' "$FON_CONTEXT""#,
+        ))
+        .output()
+        .unwrap());
+    assert!(
+        out.contains(r#""truncated":true"#)
+            && out.len() <= 12288
+            && out.contains("item-7-")
+            && !out.contains("item-0-")
+    );
+    let full = ok(p.fon(&["context", "B"]));
+    assert!(full.contains("item-0-") && full.contains("item-7-"));
+    fs::write(p.0.join(".fon/relay/1/data"), "broken").unwrap();
+    assert!(!p.fon(&["context", "B"]).status.success());
+}
+
+fn agent_handoff(sandbox: bool) {
+    let p = Project::new("agent relay");
+    for name in ["A", "B"] {
+        ok(p.fon(&["new", name]));
+    }
+    let execute = |name: &str, win: &str, linux: &str| {
+        let mut cmd = p.command();
+        if sandbox {
+            cmd.arg("--sandbox");
+        }
+        let args = script(win, linux);
+        cmd.env("FON_CONTEXT", "stale-parent")
+            .env("FON_TEST_KEY", "never-collect-this")
+            .args(["agent", name, args[0], "--"])
+            .args(&args[1..])
+            .output()
+            .unwrap()
+    };
+    let fail = execute(
+        "A",
+        r#"[IO.File]::WriteAllText($env:FON_OUTBOX,'send B failed'); exit 7"#,
+        r#"echo 'send B failed' > "$FON_OUTBOX"; exit 7"#,
+    );
+    assert_eq!(fail.status.code(), Some(7), "{fail:?}");
+    let bad = execute(
+        "A",
+        r#"[IO.File]::WriteAllText($env:FON_OUTBOX,'share token never-collect-this')"#,
+        r#"echo 'share token never-collect-this' > "$FON_OUTBOX""#,
+    );
+    assert!(!bad.status.success());
+    ok(execute(
+        "A",
+        r#"[IO.File]::WriteAllText($env:FON_OUTBOX,'share limit 5000'); [Console]::Write('private-log')"#,
+        r#"echo 'share limit 5000' > "$FON_OUTBOX"; echo private-log"#,
+    ));
+    ok(execute(
+        "A",
+        r#"[IO.File]::WriteAllText($env:FON_OUTBOX,'send B inclusive'); [IO.File]::WriteAllText('only-A.txt','private-file')"#,
+        r#"echo 'send B inclusive' > "$FON_OUTBOX"; echo private-file > only-A.txt"#,
+    ));
+    ok(execute(
+        "B",
+        r#"
+        $s=$env:FON_CONTEXT
+        if (!$s.Contains('"value":"inclusive"') -or !$s.Contains('"from":"A"') -or !$s.Contains('"limit":{')) {exit 12}
+        $m=[regex]::Match($s,'"value":"([0-9]+)"')
+        if (!$m.Success) {exit 13}
+        [IO.File]::WriteAllText('result.txt',([int]$m.Groups[1].Value+1).ToString())
+        [IO.File]::WriteAllText($env:FON_OUTBOX,'send A applied')"#,
+        r#"
+        [[ $FON_CONTEXT == *'"value":"inclusive"'* && $FON_CONTEXT == *'"from":"A"'* && $FON_CONTEXT == *'"limit":{'* ]] || exit 12
+        pattern='"value":"([0-9]+)"'
+        [[ $FON_CONTEXT =~ $pattern ]] || exit 13
+        printf '%d' "$((10#${BASH_REMATCH[1]}+1))" > result.txt
+        echo 'send A applied' > "$FON_OUTBOX""#,
+    ));
+    assert_eq!(
+        fs::read_to_string(p.work("B").join("result.txt")).unwrap(),
+        "5001"
+    );
+    assert!(!p.work("A").join("result.txt").exists());
+    assert!(!p.work("B").join("only-A.txt").exists());
+    assert!(p.work("A").join("only-A.txt").is_file());
+    for name in ["A", "B"] {
+        let data = ok(p.fon(&["context", name]));
+        assert!(data.contains(r#""cursor":3"#), "{data}");
+        assert_eq!(data.contains("applied"), name == "A");
+        for leak in [
+            "private-file",
+            "private-log",
+            "never-collect-this",
+            "failed",
+            "stale-parent",
+        ] {
+            assert!(!data.contains(leak), "{data}");
+        }
+        assert!(!ok(p.fon(&["diff", name])).contains(".fon-out-"));
+    }
+    assert!(p.git(&["status", "--porcelain"]).is_empty());
+}
+
+#[test]
+fn agent_uses_another_agents_data_automatically() {
+    agent_handoff(false);
+}
+
+#[test]
+#[ignore = "needs Windows AppContainer or Linux bubblewrap with user namespaces"]
+fn sandbox_relay_handoff_uses_only_explicit_messages() {
+    agent_handoff(true);
+}
+
+#[test]
+#[ignore = "needs Windows AppContainer or Linux bubblewrap with user namespaces"]
+fn sandbox_relay_timeout_does_not_publish() {
+    let p = Project::new("relay timeout");
+    ok(p.fon(&["new", "A"]));
+    let out = p.command().args(["--timeout","1","run","A","--"]).args(script(
+        "[IO.File]::WriteAllText($env:FON_OUTBOX,'share result early'); [Threading.Thread]::Sleep(15000)",
+        r#"echo 'share result early' > "$FON_OUTBOX"; sleep 15"#)).output().unwrap();
+    assert_eq!(out.status.code(), Some(124), "{out:?}");
+    assert!(ok(p.fon(&["context", "A"])).contains(r#""cursor":0"#));
+}
+
+#[test]
+fn relay_rejects_linked_records() {
+    let p = Project::new("relay links");
+    ok(p.fon(&["new", "A"]));
+    ok(p.fon(&["share", "A", "answer", "42"]));
+    fs::hard_link(p.0.join(".fon/relay/1/data"), p.0.join("linked")).unwrap();
+    assert!(!p.fon(&["context", "A"]).status.success());
 }
 
 #[test]

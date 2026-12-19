@@ -39,22 +39,46 @@ fn env_language(key: &str) -> Option<String> {
     env::var(key).ok().filter(|s| !s.trim().is_empty())
 }
 
+#[cfg(windows)]
+fn system_chinese() -> bool {
+    // Explorer starts executables without a POSIX locale, and terminal
+    // launchers frequently inject a neutral C.UTF-8 locale on Chinese systems.
+    fon_appcontainer::chinese_display_language()
+}
+
+#[cfg(not(windows))]
+fn system_chinese() -> bool {
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .find_map(env_language)
+        .is_some_and(|s| chinese_locale(&s))
+}
+
+fn chinese_locale(s: &str) -> bool {
+    s.trim()
+        .split(['-', '_', '.', '@'])
+        .next()
+        .is_some_and(|lang| lang.eq_ignore_ascii_case("zh"))
+}
+
 // Explicit overrides are temporary. A launcher default must never hide a saved choice.
 static CHINESE: LazyLock<AtomicBool> = LazyLock::new(|| {
-    let language = env_language("FON_LANG").or_else(read_language).or_else(|| {
-        ["FON_DEFAULT_LANG", "LC_ALL", "LC_MESSAGES", "LANG"]
-            .into_iter()
-            .find_map(env_language)
-    });
-    AtomicBool::new(language.is_some_and(|s| s.trim().to_ascii_lowercase().starts_with("zh")))
+    let language = env_language("FON_LANG")
+        .or_else(read_language)
+        .or_else(|| env_language("FON_DEFAULT_LANG"));
+    AtomicBool::new(
+        language
+            .as_deref()
+            .map_or_else(system_chinese, chinese_locale),
+    )
 });
 
+pub fn is_chinese() -> bool {
+    CHINESE.load(Ordering::Relaxed)
+}
+
 pub fn tr<'a>(en: &'a str, zh: &'a str) -> &'a str {
-    if CHINESE.load(Ordering::Relaxed) {
-        zh
-    } else {
-        en
-    }
+    if is_chinese() { zh } else { en }
 }
 
 pub fn set_language(code: &str) -> Result<()> {

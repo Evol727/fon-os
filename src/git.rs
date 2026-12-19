@@ -40,7 +40,7 @@ pub fn output(cmd: &mut Command) -> Result<Vec<u8>> {
         )
     })?;
     if !result.status.success() {
-        return Err(format!("Git: {}", String::from_utf8_lossy(&result.stderr).trim()).into());
+        return Err(git_error(&result.stderr));
     }
     Ok(result.stdout)
 }
@@ -386,7 +386,7 @@ pub fn stats(work: &Path, base: &str) -> Result<Stats> {
             match fields.next() {
                 Some(b"-") => Ok(0), // binary files contribute to file count only
                 Some(raw) => Ok(std::str::from_utf8(raw)?.parse()?),
-                None => Err("Invalid Git numstat record".into()),
+                None => Err(tr("Invalid Git numstat record", "无法解析 Git 文件改动统计").into()),
             }
         };
         stats.files += 1;
@@ -409,6 +409,12 @@ pub fn apply(dir: &Path, patch: &[u8], check_only: bool) -> Result<()> {
     Ok(())
 }
 
+fn git_error(stderr: &[u8]) -> Box<dyn std::error::Error> {
+    let detail = String::from_utf8_lossy(stderr);
+    let label = tr("Git:", "Git 操作失败，原始提示如下。");
+    format!("{label}{}{}", tr(" ", "\n"), detail.trim()).into()
+}
+
 fn input(cmd: &mut Command, bytes: &[u8]) -> Result<Vec<u8>> {
     use std::io::Write;
     let mut child = cmd
@@ -416,14 +422,19 @@ fn input(cmd: &mut Command, bytes: &[u8]) -> Result<Vec<u8>> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let mut stdin = child.stdin.take().ok_or("Git stdin unavailable")?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or(tr("Git stdin unavailable", "无法写入 Git 的标准输入"))?;
     std::thread::scope(|s| -> Result<Vec<u8>> {
         let write = s.spawn(move || stdin.write_all(bytes));
         let result = child.wait_with_output()?;
         if !result.status.success() {
-            return Err(format!("Git: {}", String::from_utf8_lossy(&result.stderr).trim()).into());
+            return Err(git_error(&result.stderr));
         }
-        write.join().map_err(|_| "Patch writer failed")??;
+        write
+            .join()
+            .map_err(|_| tr("Could not write Git input", "写入 Git 数据失败"))??;
         Ok(result.stdout)
     })
 }

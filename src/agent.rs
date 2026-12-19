@@ -74,6 +74,27 @@ pub fn resolve(program: &str) -> Option<PathBuf> {
     None
 }
 
+/// The Windows desktop build may ship a CLI without the local server package.
+/// Leave standalone installations and custom commands untouched.
+#[cfg(windows)]
+pub fn desktop_codex(cmd: &mut Command) {
+    let path = Path::new(cmd.get_program());
+    if let Some(local) = env::var_os("LOCALAPPDATA") {
+        let bin = PathBuf::from(local).join(r"OpenAI\Codex\bin");
+        if path.parent().and_then(Path::parent) == Some(bin.as_path())
+            && path
+                .file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("codex.exe"))
+        {
+            cmd.arg("--no-daemon");
+        }
+    }
+    // The interactive view has already verified that both streams are terminals.
+    if env::var("TERM").as_deref() == Ok("dumb") {
+        cmd.env_remove("TERM");
+    }
+}
+
 pub fn prepare(
     root: &Path,
     name: &str,
@@ -90,7 +111,13 @@ pub fn prepare(
         path.file_stem().unwrap_or_default().to_string_lossy()
     );
     let saved = Save::create(root, name, &title.chars().take(48).collect::<String>())?;
-    let mut cmd = execution::program(&task, name, &[path.to_str().ok_or("Expected UTF-8 path")?]);
+    let mut cmd = execution::program(
+        &task,
+        name,
+        &[path
+            .to_str()
+            .ok_or(tr("Expected UTF-8 path", "程序路径必须能用 UTF-8 表示"))?],
+    );
     cmd.args(args).env("FON_SAVE", saved.id.to_string());
     Ok((saved, task, cmd))
 }

@@ -86,12 +86,13 @@ impl Policy {
             )
             .into(),
             Self::Sandbox(limit) => format!(
-                "{} · {}s",
+                "{} · {}{}",
                 tr(
                     "Sandbox · Offline · Protected paths",
-                    "安全沙箱 · 离线 · 已保护敏感路径",
+                    "安全沙箱 · 禁止联网 · 敏感路径保护",
                 ),
-                limit.as_secs()
+                limit.as_secs(),
+                tr("s", " 秒")
             ),
         }
     }
@@ -201,16 +202,25 @@ pub struct Run {
     base: String,
     before: String,
     rules: protection::Rules,
+    outbox: Option<Box<crate::relay::Outbox>>,
 }
 
 impl Run {
-    pub fn start(task: &Task, requested: &Command) -> Result<(Self, Stream, Stream)> {
+    pub fn start(task: &Task, requested: &Command, relay: bool) -> Result<(Self, Stream, Stream)> {
         let work = task.work();
         directory(&work)?;
         let scratch = Scratch::new(&work)?;
         let guest = scratch.0.join("work");
         #[cfg(windows)]
-        let container = fon_appcontainer::Container::new()?;
+        let container = fon_appcontainer::Container::new().map_err(|e| {
+            format!(
+                "{} · {e}",
+                tr(
+                    "Could not create Windows sandbox",
+                    "无法创建 Windows 沙箱，请检查当前账户权限"
+                )
+            )
+        })?;
         #[cfg(windows)]
         container.create_dir(&guest)?;
         #[cfg(not(windows))]
@@ -218,16 +228,25 @@ impl Run {
         let before = git::sandbox_snapshot(&work, &task.base)?;
         git::export(&work, &before, &guest, &scratch.0.join("index"))?;
         let rules = validate_tree(&guest)?;
+        let mut outbox = None;
+        let mut prepare = |cmd: &mut Command| -> Result<()> {
+            guest_env(cmd, requested);
+            if relay {
+                outbox = Some(Box::new(crate::relay::Outbox::new(task, &guest, cmd)?));
+            }
+            Ok(())
+        };
 
         #[cfg(windows)]
         let (child, out, err) = {
             let tmp = scratch.0.join("tmp");
             container.create_temp(&tmp)?;
             let mut cmd = windows_command(requested, &guest, &tmp)?;
-            guest_env(&mut cmd, requested);
+            prepare(&mut cmd)?;
             container.spawn(&cmd).map_err(|e| {
                 format!(
-                    "AppContainer · {} · {e}",
+                    "{} · {} · {e}",
+                    tr("AppContainer", "Windows 沙箱无法启动程序"),
                     cmd.get_program().to_string_lossy()
                 )
             })?
@@ -235,10 +254,18 @@ impl Run {
         #[cfg(not(windows))]
         let (child, out, err) = {
             let mut cmd = linux_command(requested, &guest)?;
-            guest_env(&mut cmd, requested);
-            let mut child = cmd.spawn().map_err(|e| format!("bubblewrap · {e}"))?;
-            let out = child.stdout.take().ok_or("No sandbox stdout")?;
-            let err = child.stderr.take().ok_or("No sandbox stderr")?;
+            prepare(&mut cmd)?;
+            let mut child = cmd
+                .spawn()
+                .map_err(|e| format!("{} · {e}", tr("bubblewrap", "无法启动 bubblewrap 沙箱")))?;
+            let out = child
+                .stdout
+                .take()
+                .ok_or(tr("No sandbox stdout", "无法读取沙箱的标准输出"))?;
+            let err = child
+                .stderr
+                .take()
+                .ok_or(tr("No sandbox stderr", "无法读取沙箱的错误输出"))?;
             (child, out, err)
         };
         let run = Self {
@@ -248,6 +275,7 @@ impl Run {
             base: task.base.clone(),
             before,
             rules,
+            outbox,
         };
         Ok((run, Box::new(out), Box::new(err)))
     }
@@ -278,8 +306,20 @@ impl Run {
             )
             .into());
         }
+        // Validate untrusted data only after the job has stopped. Remove the
+        // temporary message before generating a patch, even for new files.
+        let post = self
+            .outbox
+            .as_ref()
+            .map(|o| o.take())
+            .transpose()?
+            .flatten();
         directory(&self.work)?;
-        git::import(&self.work, &self.base, &self.before, &guest)
+        git::import(&self.work, &self.base, &self.before, &guest)?;
+        if let (Some(outbox), Some(post)) = (&self.outbox, post) {
+            outbox.commit(post)?;
+        }
+        Ok(())
     }
 }
 
@@ -308,7 +348,7 @@ fn windows_command(requested: &Command, guest: &Path, tmp: &Path) -> Result<Comm
     let name = requested
         .get_program()
         .to_str()
-        .ok_or("Expected UTF-8 program")?;
+        .ok_or(tr("Expected UTF-8 program", "程序路径必须能用 UTF-8 表示"))?;
     let exe = crate::agent::resolve(name)
         .filter(|p| {
             p.extension()
@@ -318,9 +358,17 @@ fn windows_command(requested: &Command, guest: &Path, tmp: &Path) -> Result<Comm
             "Sandbox requires an accessible .exe on PATH or an absolute path.",
             "沙箱需要 PATH 中的 .exe 或其绝对路径。",
         ))?;
-    let windows = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Missing SystemRoot")?);
+    let windows = PathBuf::from(
+        std::env::var_os("SystemRoot")
+            .ok_or(tr("Missing SystemRoot", "缺少系统环境变量 SystemRoot"))?,
+    );
     let system = windows.join("System32");
-    let path = std::env::join_paths([exe.parent().ok_or("Missing parent")?, &system, &windows])?;
+    let path = std::env::join_paths([
+        exe.parent()
+            .ok_or(tr("Missing parent", "找不到程序所在目录"))?,
+        &system,
+        &windows,
+    ])?;
     let mut cmd = Command::new(exe);
     cmd.args(requested.get_args())
         .current_dir(guest)

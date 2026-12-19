@@ -1,4 +1,4 @@
-use crate::{Result, Task, git};
+use crate::{Result, Task, git, tr};
 use std::{fs, path::PathBuf};
 
 // Keep the downloadable demo usable with only Git. This checks two literal
@@ -67,9 +67,20 @@ fn below_limit() { assert!(!free_shipping(4999)); }
 fn at_limit() { assert!(free_shipping(5000)); }
 #[test]
 fn above_limit() { assert!(free_shipping(5001)); }
-"#;
+"#
+    .replace(
+        "Prices are in cents.",
+        tr("Prices are in cents.", "金额以分为单位。"),
+    )
+    .replace(
+        "Cover all three sides of the boundary.",
+        tr(
+            "Cover all three sides of the boundary.",
+            "分别检查未满、刚满和超过包邮金额的订单。",
+        ),
+    );
     let file = "src/lib.rs";
-    fs::write(root.join(file), original)?;
+    fs::write(root.join(file), &original)?;
     git::output(git::command(&root).args(["init", "-q"]))?;
     git::output(git::command(&root).args(["add", "."]))?;
     git::output(git::command(&root).args([
@@ -84,8 +95,31 @@ fn above_limit() { assert!(free_shipping(5001)); }
     ]))?;
     let a = Task::create(&root, "A", None)?;
     fs::write(a.work().join(file), original.replace("6000", "5000"))?;
-    let b = Task::create(&root, "B", Some(&a))?;
+    let b = Task::create(&root, "B", None)?;
+    let sender = crate::relay::Endpoint::open(&a)?;
+    sender.write("share", "limit_cents", "5000")?;
+    sender.write(
+        "send",
+        "B",
+        tr(
+            "Exactly 50.00 still costs extra. Check the boundary.",
+            "刚好 50 元仍然要付运费，请检查等于门槛的情况。",
+        ),
+    )?;
+    let limit = crate::relay::Endpoint::open(&b)?
+        .entries()?
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("limit_cents"))
+        .ok_or(tr("Missing demo limit", "未找到共享的包邮门槛。"))?
+        .text
+        .parse::<u32>()?;
     let path = b.work().join(file);
-    fs::write(&path, fs::read_to_string(&path)?.replace(" > ", " >= "))?;
+    // Only the parsed number enters the example. Message text stays data.
+    fs::write(
+        &path,
+        original
+            .replace("6000", &limit.to_string())
+            .replace(" > ", " >= "),
+    )?;
     Ok(root)
 }

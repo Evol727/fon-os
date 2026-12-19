@@ -17,7 +17,11 @@ pub fn compare(root: &Path, args: &[&str], policy: Policy) -> Result<Vec<Option<
     let names = &args[..split];
     let argv = args.get(split + 1..).unwrap_or_default();
     if names.len() < 2 || (split < args.len() && argv.is_empty()) {
-        return Err("fon compare [--json] A B [C ...] [-- COMMAND ...]".into());
+        return Err(tr(
+            "fon compare [--json] A B [C ...] [-- COMMAND ...]",
+            "用法  fon compare [--json] A B [C ...] [-- 命令 ...]",
+        )
+        .into());
     }
     // Validate all candidates before launching the first check.
     let tasks = names
@@ -42,8 +46,9 @@ pub fn compare(root: &Path, args: &[&str], policy: Policy) -> Result<Vec<Option<
             if !json {
                 eprintln!("{} {name} · {}", tr("Checking", "正在检查"), policy.label());
             }
-            let status = execution::status(policy, task, cmd, json)
-                .map_err(|e| format!("{name} · {}: {e}", argv[0]))?;
+            let status =
+                execution::status(policy, task, cmd, execution::Purpose::Check { quiet: json })
+                    .map_err(|e| format!("{name} · {}: {e}", argv[0]))?;
             Some(status.code().unwrap_or(-1))
         };
         let stats = git::stats(&task.work(), base)?;
@@ -78,10 +83,19 @@ pub fn compare(root: &Path, args: &[&str], policy: Policy) -> Result<Vec<Option<
         println!("]}}");
     } else {
         let width = names.iter().map(|n| n.len()).max().unwrap_or(0).max(10);
-        println!(
-            "\n{:<width$}  {:<10} {:>6} {:>8} {:>8}",
-            "WORKSPACE", "CHECK", "FILES", "ADDED", "REMOVED"
-        );
+        // Rust's field widths count characters. Pad for terminal cells so
+        // the Chinese headings align with the numeric rows as well.
+        if crate::settings::is_chinese() {
+            println!(
+                "\n工作区{}  检查结果   文件数   新增行   删除行",
+                " ".repeat(width - 6)
+            );
+        } else {
+            println!(
+                "\n{:<width$}  {:<10} {:>6} {:>8} {:>8}",
+                "WORKSPACE", "CHECK", "FILES", "ADDED", "REMOVED"
+            );
+        }
         for Row {
             name,
             stats,
@@ -90,12 +104,16 @@ pub fn compare(root: &Path, args: &[&str], policy: Policy) -> Result<Vec<Option<
         {
             let verdict = match status {
                 None => "—".into(),
-                Some(0) => "PASS".into(),
-                Some(code) => format!("FAIL ({code})"),
+                Some(0) => tr("PASS", "通过").into(),
+                Some(code) => format!("{} ({code})", tr("FAIL", "失败")),
             };
+            let pad = 10usize.saturating_sub(ratatui::text::Line::from(verdict.as_str()).width());
             println!(
-                "{name:<width$}  {verdict:<10} {:>6} {:>8} {:>8}",
-                stats.files, stats.added, stats.removed
+                "{name:<width$}  {verdict}{} {:>6} {:>8} {:>8}",
+                " ".repeat(pad),
+                stats.files,
+                stats.added,
+                stats.removed
             );
         }
     }

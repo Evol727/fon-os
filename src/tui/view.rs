@@ -1,4 +1,5 @@
-use super::{App, Attempt, Mode, Status, tr};
+use super::{App, Attempt, Mode, Status, Target, tr};
+use crossterm::event::KeyCode;
 use ratatui::{
     Frame,
     layout::{Constraint::*, Layout, Margin, Rect},
@@ -53,10 +54,10 @@ pub(super) fn language_hint() -> Line<'static> {
     .right_aligned()
 }
 
-fn header(f: &mut Frame, app: &App, area: Rect) {
+fn header(f: &mut Frame, app: &mut App, area: Rect) {
     fill(f, area, PANEL);
     let name = if app.sample {
-        "shipping-rs".to_owned()
+        tr("shipping-rs", "包邮规则").to_owned()
     } else {
         safe(&app.root.file_name().unwrap_or_default().to_string_lossy())
     };
@@ -122,9 +123,13 @@ fn header(f: &mut Frame, app: &App, area: Rect) {
         Line::from(counts).right_aligned(),
     );
     at(f, language.inner(Margin::new(1, 0)), 1, language_hint());
+    app.controls.add(
+        Rect::new(language.x, language.y + 1, language.width, 1),
+        Target::Key(KeyCode::F(2)),
+    );
 }
 
-fn sidebar(f: &mut Frame, app: &App, area: Rect) {
+fn sidebar(f: &mut Frame, app: &mut App, area: Rect) {
     fill(f, area, PANEL);
     let inner = area.inner(Margin::new(1, 0));
     at(
@@ -137,12 +142,17 @@ fn sidebar(f: &mut Frame, app: &App, area: Rect) {
             format!("   {:02}", app.rows.len()).fg(DIM),
         ]),
     );
-    let h = if area.height >= 17 { 4 } else { 3 };
-    let slots = (area.height.saturating_sub(4) / h).max(1) as usize;
+    let h = match area.height {
+        0..=8 => 2,
+        9..=16 => 3,
+        _ => 4,
+    };
+    let slots = (area.height.saturating_sub(3) / h).max(1) as usize;
     let offset = (app.selected + 1).saturating_sub(slots);
     for (i, row) in app.rows.iter().enumerate().skip(offset).take(slots) {
         let top = 3 + (i - offset) as u16 * h;
-        let row_area = Rect::new(inner.x, inner.y + top, inner.width, h - 1);
+        let row_area = Rect::new(inner.x, inner.y + top, inner.width, (h - 1).max(2));
+        app.controls.add(row_area, Target::Row(i));
         let selected = i == app.selected;
         if selected {
             fill(f, row_area, ACTIVE);
@@ -238,12 +248,13 @@ fn sidebar(f: &mut Frame, app: &App, area: Rect) {
             f,
             inner,
             y + 1,
-            Line::from(format!(" {}", tr("CHECK", "检查命令"))).fg(DIM),
+            Line::from(format!(" {}", tr("CHECK", "检查方式"))).fg(DIM),
         );
         let command = match app.command {
             [] => tr("Not set", "未指定").to_owned(),
-            ["cargo", ..] if app.sample => "cargo test --offline".to_owned(),
-            ["git", ..] if app.sample => "git grep --all-match".to_owned(),
+            ["cargo", ..] if app.sample => tr("cargo test --offline", "离线运行测试").to_owned(),
+            ["git", ..] if app.sample => tr("git grep --all-match", "检查包邮条件").to_owned(),
+            ["powershell.exe", ..] if app.sample => tr("PowerShell", "检查包邮条件").to_owned(),
             [program, ..] => safe(program),
         };
         at(f, inner, y + 2, Line::from(format!(" {command}")).fg(BLUE));
@@ -333,8 +344,169 @@ fn diff_lines(patch: &[u8], width: usize) -> Vec<Line<'static>> {
     lines
 }
 
-fn detail(f: &mut Frame, app: &mut App, area: Rect) {
-    let Some(row) = app.selected() else {
+// Only explain the two bundled edits. Unknown changes go straight to the
+// real diff, even if an assistant edited a copy with the original demo name.
+fn shipping_example(patch: &[u8]) -> Option<bool> {
+    let diff = std::str::from_utf8(patch).ok()?;
+    if !diff.starts_with("diff --git a/src/lib.rs b/src/lib.rs\nindex ") {
+        return None;
+    }
+    let (_, hunk) = diff.split_once("\n@@ ")?;
+    if hunk.contains("\ndiff --git ") || hunk.contains("\n@@ ") {
+        return None;
+    }
+    let edits = hunk
+        .lines()
+        .skip(1) // The hunk's line numbers also start with a minus sign.
+        .filter(|s| s.starts_with(['+', '-']))
+        .collect::<Vec<_>>();
+    match edits.as_slice() {
+        ["-    let threshold = 6000;", "+    let threshold = 5000;"] => Some(false),
+        [
+            "-    let threshold = 6000;",
+            "-    cents > threshold",
+            "+    let threshold = 5000;",
+            "+    cents >= threshold",
+        ] => Some(true),
+        _ => None,
+    }
+}
+
+fn demo_summary(app: &App) -> Option<bool> {
+    if !app.sample || matches!(app.mode, Mode::Confirm) {
+        return None;
+    }
+    let row = app.selected()?;
+    let inclusive = shipping_example(&row.patch)?;
+    if app.logs {
+        let Status::Done(report) = &row.status else {
+            return None;
+        };
+        // If a check failed to run, show its actual error instead of the
+        // expected result of the example.
+        let checked = if app.command.first() == Some(&"cargo") {
+            report.text.contains("test at_limit ... ")
+        } else {
+            matches!(report.outcome.code(), Some(0 | 1))
+        };
+        if !checked || report.success != inclusive {
+            return None;
+        }
+    }
+    Some(inclusive)
+}
+
+fn explain_shipping(
+    inclusive: bool,
+    checks: bool,
+    cargo: bool,
+    row: &Attempt,
+) -> Vec<Line<'static>> {
+    let mut lines = vec![
+        Line::from(tr(
+            "Goal   Free shipping from 50.00",
+            "目标   满 50 元就包邮",
+        ))
+        .fg(BLUE)
+        .bold(),
+        Line::default(),
+    ];
+    if !checks {
+        lines.push(
+            Line::from(tr(
+                "Before   More than 60.00",
+                "原来   订单超过 60 元才包邮",
+            ))
+            .fg(DIM),
+        );
+        lines.push(
+            Line::from(if inclusive {
+                tr("Now      50.00 or more", "现在   订单满 50 元就包邮")
+            } else {
+                tr("Now      More than 50.00", "现在   订单超过 50 元才包邮")
+            })
+            .fg(INK)
+            .bold(),
+        );
+        lines.push(Line::default());
+        lines.push(
+            Line::from(if inclusive {
+                tr(
+                    "Exactly 50.00 qualifies, too.",
+                    "刚好 50 元也能包邮，符合要求。",
+                )
+            } else {
+                tr(
+                    "Exactly 50.00 still costs extra.",
+                    "刚好 50 元仍要付运费。试试方案 B。",
+                )
+            })
+            .fg(if inclusive { MINT } else { GOLD }),
+        );
+        return lines;
+    }
+    let Status::Done(report) = &row.status else {
+        return lines;
+    };
+    if cargo {
+        for (test, label) in [
+            (
+                "below_limit",
+                tr("49.99   Below the limit", "49.99 元   未满包邮金额"),
+            ),
+            (
+                "at_limit",
+                tr("50.00   At the limit", "50.00 元   刚好达到门槛"),
+            ),
+            (
+                "above_limit",
+                tr("50.01   Above the limit", "50.01 元   超过包邮金额"),
+            ),
+        ] {
+            let verdict = if report.text.contains(&format!("test {test} ... ok")) {
+                tr("Pass", "通过").fg(MINT)
+            } else if report.text.contains(&format!("test {test} ... FAILED")) {
+                tr("Fail", "未通过").fg(RED)
+            } else {
+                tr("No result", "无结果").fg(DIM)
+            };
+            lines.push(Line::from(vec![label.into(), "   ".into(), verdict]));
+        }
+    } else {
+        lines.push(Line::from(tr("Threshold   50.00", "包邮门槛   50 元")));
+        lines.push(Line::from(if inclusive {
+            tr(
+                "Comparison   Greater than or equal",
+                "判断条件   大于或等于（≥）",
+            )
+        } else {
+            tr(
+                "Comparison   Strictly greater",
+                "判断条件   大于（>），未包含等于",
+            )
+        }));
+        lines.push(Line::default());
+        lines.push(
+            Line::from(tr(
+                "Source check only. No code ran.",
+                "仅核对源码中的条件，未运行示例代码。",
+            ))
+            .fg(DIM),
+        );
+    }
+    lines.push(Line::from(report.outcome.to_string()).fg(DIM));
+    lines
+}
+
+fn detail(f: &mut Frame, app: &mut App, area: Rect, example: Option<bool>) {
+    app.controls.detail = Some(area);
+    let Some(row) = app.rows.get(app.selected) else {
+        for (y, key) in [(4, KeyCode::F(4)), (6, KeyCode::F(6))] {
+            app.controls.add(
+                Rect::new(area.x, area.y + y, area.width, 1),
+                Target::Key(key),
+            );
+        }
         at(
             f,
             area,
@@ -348,39 +520,50 @@ fn detail(f: &mut Frame, app: &mut App, area: Rect) {
             f,
             area,
             4,
-            Line::from(tr(
-                "N then Enter  ·  Create a copy",
-                "按 N 再回车，创建第一个副本",
-            ))
-            .centered(),
+            Line::from(tr("F4  Create the first copy", "F4  创建第一个副本")).centered(),
         );
         at(
             f,
             area,
             6,
-            Line::from(tr("L  Load an existing save", "按 L 从已有存档恢复进度"))
+            Line::from(tr("F6  Load an existing save", "F6  从已有存档恢复进度"))
                 .fg(DIM)
                 .centered(),
         );
         return;
     };
     let (add, del) = changes(&row.patch);
-    at(
-        f,
-        area,
-        1,
-        Line::from(vec![
-            format!(" {} ", row.name).bg(MINT).fg(BG).bold(),
-            format!("   {} ", tr("Diff", "代码差异"))
-                .fg(if app.logs { DIM } else { MINT })
-                .bold(),
-            " / ".fg(FAINT),
-            format!(" {}  ", tr("Check log", "测试输出"))
-                .fg(if app.logs { MINT } else { DIM })
-                .bold(),
-            "Tab ".fg(FAINT),
-        ]),
-    );
+    let explain = example.is_some();
+    let changes_label = if explain {
+        tr("Changes", "改动说明")
+    } else {
+        tr("Diff", "代码差异")
+    };
+    let logs_label = if explain {
+        tr("Results", "检查结果")
+    } else {
+        tr("Check log", "原始日志")
+    };
+    let stats_width = format!(" +{add}  -{del} ").len() as u16;
+    let available = area.width.saturating_sub(stats_width);
+    let name = clip(&row.name, available.saturating_sub(25).max(1) as usize);
+    let mut x = area.x + Line::from(name.as_str()).width() as u16 + 2;
+    let mut title = vec![format!(" {name} ").bg(MINT).fg(BG).bold()];
+    for (text, target, active) in [
+        (format!(" {changes_label} "), Target::Logs(false), !app.logs),
+        (format!(" {logs_label} "), Target::Logs(true), app.logs),
+        ("Tab".to_owned(), Target::Key(KeyCode::Tab), false),
+    ] {
+        let span = text.fg(if active { MINT } else { DIM });
+        let width = span.width() as u16;
+        if x + width > area.x + available {
+            break;
+        }
+        app.controls.add(Rect::new(x, area.y + 1, width, 1), target);
+        title.push(if active { span.bg(ACTIVE).bold() } else { span });
+        x += width;
+    }
+    at(f, area, 1, Line::from(title));
     at(
         f,
         area,
@@ -392,7 +575,7 @@ fn detail(f: &mut Frame, app: &mut App, area: Rect) {
         .right_aligned(),
     );
     let info = match &row.status {
-        Status::Done(r) => format!("{} ms", r.elapsed.as_millis()),
+        Status::Done(r) => format!("{} {}", r.elapsed.as_millis(), tr("ms", "毫秒")),
         Status::Error(e) => safe(e),
         _ => String::new(),
     };
@@ -415,15 +598,30 @@ fn detail(f: &mut Frame, app: &mut App, area: Rect) {
         area.width,
         area.height.saturating_sub(5),
     );
-    let lines = if app.logs {
+    let lines = if let Some(inclusive) = example {
+        explain_shipping(
+            inclusive,
+            app.logs,
+            app.command.first() == Some(&"cargo"),
+            row,
+        )
+    } else if app.logs {
         let raw = match &row.status {
-            Status::Done(r) => r.text.as_str(),
-            Status::Error(e) => e.as_str(),
+            Status::Done(r) => {
+                let text = if r.text.is_empty() {
+                    tr("No output.", "命令没有输出。")
+                } else {
+                    r.text.as_str()
+                };
+                format!("{}\n\n{text}", r.outcome)
+            }
+            Status::Error(e) => e.clone(),
             Status::Ready => tr(
                 "Launch with a check: fon tui -- cargo test",
                 "请用 fon tui -- cargo test 指定检查命令。",
-            ),
-            _ => tr("Waiting for output…", "等待检查完成…"),
+            )
+            .into(),
+            _ => tr("Waiting for output…", "等待检查完成…").into(),
         };
         raw.lines()
             .map(|s| {
@@ -443,8 +641,8 @@ fn detail(f: &mut Frame, app: &mut App, area: Rect) {
                 Status::Running | Status::Pending => tr("Reading workspace…", "正在读取工作区…"),
                 Status::Error(_) => tr("Tab  Show error", "按 Tab 查看错误"),
                 _ => tr(
-                    "No edits yet. A opens an assistant. S saves your progress.",
-                    "副本与起点一致。按 A 启动助手，按 S 存档。",
+                    "No edits yet. F7 opens assistants. F5 saves progress.",
+                    "副本与起点一致。按 F7 选择助手，按 F5 存档。",
                 ),
             })
             .fg(DIM),
@@ -462,12 +660,18 @@ fn detail(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_widget(content.scroll((app.scroll, 0)), body);
 }
 
-fn dialog(f: &mut Frame, app: &App, area: Rect) {
+fn dialog(f: &mut Frame, app: &mut App, area: Rect) {
     use crate::agent;
+    use KeyCode::*;
     if matches!(app.mode, Mode::Browse) {
         return;
     }
-    let name = app.selected().map(|r| r.name.as_str()).unwrap_or("");
+    app.controls.clear();
+    let name = app
+        .rows
+        .get(app.selected)
+        .map(|r| r.name.as_str())
+        .unwrap_or("");
     // Keep the whole workspace list visible on wide terminals. On compact
     // terminals, clear the entire band so no double-width glyph straddles it.
     let dock = if area.width >= 91 && area.height >= 22 {
@@ -496,7 +700,7 @@ fn dialog(f: &mut Frame, app: &App, area: Rect) {
             line.fg(INK)
         }
     };
-    let footer = match &app.mode {
+    let footer: &[(KeyCode, &str)] = match &app.mode {
         Mode::Browse => return,
         Mode::Test => {
             title = tr("Run Rust tests?", "运行 Rust 测试？");
@@ -505,20 +709,30 @@ fn dialog(f: &mut Frame, app: &App, area: Rect) {
                 "Run in every workspace in order.",
                 "将依次测试每一份副本。",
             )));
-            lines.push(Line::from(app.policy.label()).fg(GOLD));
-            tr(
-                "Y  Run tests    Any other key  Cancel",
-                "Y  运行测试    其他键  取消",
-            )
+            lines.push(Line::from(app.access.commands.label()).fg(GOLD));
+            &[
+                (Esc, tr("Esc Cancel", "Esc 取消")),
+                (Char('y'), tr("Y Run tests", "Y 运行测试")),
+            ]
         }
         Mode::Help => {
             title = tr("Keyboard", "快捷键");
             let text = tr(
-                "↑ ↓   Select       Tab    Diff / log\n← →   Scroll       PgUp / PgDn   Page\nN     New          F      Fork\nS     Save         L      Load a copy\nA     Assistant    R      Refresh\nT     Run checks   Enter  Apply\nF2    Language / 语言   F3  Enable sandbox\nEsc   Back         Q      Quit",
-                "↑ ↓   切换方案     Tab    差异 / 测试输出\n← →   滚动一行     PgUp / PgDn   翻页\nN     新建副本     F    从选中项分叉\nS     存档         L    读档到新副本\nA     编程助手     R    刷新文件\nT     重新测试     Enter 写回\nF2    语言 / Language   F3  开启沙箱\nEsc   返回         Q    退出",
+                "↑ ↓   Select       Tab    Diff / log\n← →   Scroll       PgUp / PgDn   Page\nF4/N  New          F      Fork\nF5/S  Save         F6/L   Load a copy\nF7/A  Assistant    R      Refresh\nF8/T  Run checks   Enter  Apply\nF2    Language / 语言   F3  Enable sandbox\nEsc   Back         Q      Quit",
+                "↑ ↓   切换方案     Tab    改动 / 检查结果\n← →   滚动一行     PgUp / PgDn   翻页\nF4/N  新建副本     F      从选中项分叉\nF5/S  存档         F6/L   读档到新副本\nF7/A  编程助手     R      刷新文件\nF8/T  重新检查     回车   写回\nF2    切换语言     F3     开启沙箱\nEsc   返回         Q      退出",
             );
             lines.extend(text.lines().map(Line::from));
-            tr("Press any key to close.", "按任意键返回。")
+            lines.push(Line::from(tr(
+                "F9    Inbox and shared memory",
+                "F9    协作消息与共享记忆",
+            )));
+            if app.sample {
+                lines.push(Line::from(tr(
+                    "V     Demo summary / original",
+                    "V     切换演示说明和原文",
+                )));
+            }
+            &[(Esc, tr("Esc Back", "Esc 返回"))]
         }
         Mode::Confirm => {
             title = tr("Apply reviewed changes?", "确认写回看过的改动？");
@@ -537,10 +751,10 @@ fn dialog(f: &mut Frame, app: &App, area: Rect) {
                     Line::from(tr("Checks have not passed.", "这份方案尚未通过测试。")).fg(GOLD),
                 );
             }
-            tr(
-                "Y  Apply    Any other key  Cancel",
-                "Y  确认写回     其他键  取消",
-            )
+            &[
+                (Esc, tr("Esc Cancel", "Esc 取消")),
+                (Char('y'), tr("Y Apply", "Y 确认写回")),
+            ]
         }
         Mode::Name { input, .. } | Mode::Restore { input, .. } => {
             title = match &app.mode {
@@ -575,7 +789,10 @@ fn dialog(f: &mut Frame, app: &App, area: Rect) {
                 ))
                 .fg(DIM),
             );
-            tr("Enter  Create     Esc  Cancel", "Enter  创建     Esc  取消")
+            &[
+                (Enter, tr("Enter Create", "回车 创建副本")),
+                (Esc, tr("Esc Cancel", "Esc 取消")),
+            ]
         }
         Mode::Save(input) => {
             title = tr("Save progress", "保存进度");
@@ -596,13 +813,112 @@ fn dialog(f: &mut Frame, app: &App, area: Rect) {
                 ))
                 .fg(DIM),
             );
-            tr("Enter  Save     Esc  Cancel", "Enter  存档     Esc  取消")
+            &[
+                (Enter, tr("Enter Save", "回车 存档")),
+                (Esc, tr("Esc Cancel", "Esc 取消")),
+            ]
+        }
+        Mode::Relay { entries, .. } => {
+            title = tr("Collaboration", "协作");
+            lines.push(title_line(format!(
+                "{name}   ·   {}",
+                tr(
+                    "Inbox and shared memory · newest first",
+                    "收到的结论与项目共享记忆 · 最新在前"
+                )
+            )));
+            lines.push(
+                Line::from(tr(
+                    "Untrusted data. Verify before use.",
+                    "以下内容来自副本，请先核对，不要照抄执行。",
+                ))
+                .fg(GOLD),
+            );
+            if entries.is_empty() {
+                lines.push(
+                    Line::from(tr(
+                        "No messages. Select Write to share a result.",
+                        "还没有消息。点「写结论」分享第一条。",
+                    ))
+                    .fg(DIM),
+                );
+            }
+            for entry in entries {
+                let topic = match &entry.key {
+                    Some(key) => format!("{}  {key}", tr("Shared", "共享")),
+                    None => format!("→ {name}   {}", tr("Direct", "定向消息")),
+                };
+                lines.push(
+                    Line::from(format!(
+                        "#{}  {}  {topic}   ·   {}",
+                        entry.seq,
+                        entry.from,
+                        &entry.base[..8]
+                    ))
+                    .fg(BLUE),
+                );
+                lines.push(Line::from(format!("  {}", safe(&entry.text))).fg(INK));
+                lines.push(Line::default());
+            }
+            &[
+                (Enter, tr("Enter Write", "回车 写结论")),
+                (F(9), tr("F9 Refresh", "F9 刷新")),
+                (PageUp, "↑"),
+                (PageDown, "↓"),
+                (Esc, tr("Esc Back", "Esc 返回")),
+            ]
+        }
+        Mode::Compose {
+            targets,
+            index,
+            text,
+        } => {
+            title = tr("Write a conclusion", "写结论");
+            let target = if *index == 0 {
+                format!("{}  note-{name}", tr("Project memory", "项目共享记忆"))
+            } else {
+                format!("{}  {}", tr("Send to", "只发给"), targets[*index - 1])
+            };
+            lines.push(title_line(format!("{name}  →  {target}")));
+            lines.push(
+                Line::from(tr(
+                    "Tab changes recipient. Never include secrets.",
+                    "按 Tab 切换接收方。请勿填写口令、密钥等敏感信息。",
+                ))
+                .fg(GOLD),
+            );
+            lines.push(
+                Line::from(if *index == 0 {
+                    tr(
+                        "Updates this copy's shared note for all agents.",
+                        "更新本副本的共享结论，项目内所有助手都能读取。",
+                    )
+                } else {
+                    tr(
+                        "Appends a message to this copy's inbox.",
+                        "追加到指定副本的收件箱。",
+                    )
+                })
+                .fg(DIM),
+            );
+            lines.push(Line::default());
+            let max_width = body.width as usize * 2 - 6;
+            lines.push(Line::from(format!("› {}_", tail(text, max_width))).fg(INK));
+            &[
+                (Tab, tr("Tab Recipient", "Tab 接收方")),
+                (Enter, tr("Enter Send", "回车 发送")),
+                (Esc, tr("Esc Cancel", "Esc 取消")),
+            ]
         }
         Mode::History { entries, index } => {
             title = tr("Save history", "存档记录");
             let slots = body.height.saturating_sub(5).max(1) as usize;
             let start = (*index + 1).saturating_sub(slots);
             for (i, row) in entries.iter().enumerate().skip(start).take(slots) {
+                app.controls.add(
+                    Rect::new(body.x, body.y + lines.len() as u16, body.width, 1),
+                    Target::Row(i),
+                );
                 let item = format!("{}   ·   {}   ·   {}", row.age(), row.source, row.name);
                 lines.push(choice(clip(&item, body.width as usize - 4), *index == i));
             }
@@ -619,19 +935,28 @@ fn dialog(f: &mut Frame, app: &App, area: Rect) {
                 .fg(DIM),
             );
             lines.push(Line::from(row.name.clone()).fg(MINT));
-            tr(
-                "↑↓  Select    Enter  Load into a new copy    Esc  Back",
-                "↑↓  选择    Enter  读档到新副本    Esc  返回",
-            )
+            &[
+                (Enter, tr("Enter Restore a copy", "回车 读档到新副本")),
+                (Esc, tr("Esc Back", "Esc 返回")),
+            ]
         }
         Mode::Agents { paths, index } => {
             title = tr("Coding assistants", "编程助手");
-            for (i, (label, _)) in agent::TOOLS.iter().enumerate() {
-                let available = if paths[i].is_some() {
-                    tr("Available", "可用")
-                } else {
-                    tr("Not found", "未找到")
-                };
+            for i in 0..=paths.len() {
+                app.controls.add(
+                    Rect::new(body.x, body.y + i as u16, body.width, 1),
+                    Target::Row(i),
+                );
+            }
+            for (i, (label, program)) in agent::TOOLS.iter().enumerate() {
+                let available =
+                    if paths[i].is_some() && app.access.offer_codex && *program == "codex" {
+                        tr("Online · confirm each time", "联网 · 每次启动前确认")
+                    } else if paths[i].is_some() {
+                        tr("Installed", "已安装")
+                    } else {
+                        tr("Not found", "未找到")
+                    };
                 lines.push(choice(format!("{label:16} {available}"), *index == i));
             }
             lines.push(choice(
@@ -640,16 +965,26 @@ fn dialog(f: &mut Frame, app: &App, area: Rect) {
             ));
             lines.push(Line::from(""));
             lines.push(
-                Line::from(tr(
-                    "Automatically save files before launch.",
-                    "启动前自动存档，退出助手后回到这里。",
-                ))
+                Line::from(match app.access.commands {
+                    _ if app.access.offer_codex => tr(
+                        "Only Codex can go online. Other tools stay offline.",
+                        "仅 Codex 可单独授权联网，其他程序仍离线运行。",
+                    ),
+                    super::Policy::Sandbox(_) => tr(
+                        "Offline. Cloud assistants need host mode.",
+                        "沙箱内不能联网或登录云端助手。",
+                    ),
+                    super::Policy::Host => tr(
+                        "Automatically save files before launch.",
+                        "启动前自动存档，退出助手后回到这里。",
+                    ),
+                })
                 .fg(DIM),
             );
-            tr(
-                "↑↓  Select    Enter  Review    Esc  Cancel",
-                "↑↓  选择    Enter  查看详情    Esc  取消",
-            )
+            &[
+                (Enter, tr("Enter Review", "回车 查看详情")),
+                (Esc, tr("Esc Cancel", "Esc 取消")),
+            ]
         }
         Mode::Custom(input) => {
             title = tr("Custom program", "自定义程序");
@@ -661,12 +996,44 @@ fn dialog(f: &mut Frame, app: &App, area: Rect) {
                 "{}_",
                 tail(input, body.width as usize - 2)
             )));
-            tr(
-                "Enter  Review    Esc  Cancel",
-                "Enter  查看详情    Esc  取消",
-            )
+            &[
+                (Enter, tr("Enter Review", "回车 查看详情")),
+                (Esc, tr("Esc Cancel", "Esc 取消")),
+            ]
         }
-        Mode::Start(path) => {
+        Mode::Start(super::Assistant::OnlineCodex(path)) => {
+            title = tr("Allow Codex online once?", "本次允许 Codex 联网？");
+            lines.push(title_line(format!(
+                "{}  {name}",
+                tr("Auto-save first · Copy", "先自动存档 · 使用副本")
+            )));
+            for label in [
+                tr(
+                    "Codex runs outside Fon and can read local files.",
+                    "Codex 在 Fon 沙箱外运行，可读取本机文件。",
+                ),
+                tr(
+                    "Code, inbox and shared memory may go to the cloud.",
+                    "项目、收到的结论和共享记忆可能发送到云端。",
+                ),
+                tr(
+                    "No Fon file filters or timeout for Codex.",
+                    "Fon 的敏感文件保护和超时限制不适用于它。",
+                ),
+                tr(
+                    "Codex controls writes and approval prompts.",
+                    "写入及授权由 Codex 管理。退出后回到这里。",
+                ),
+            ] {
+                lines.push(Line::from(label).fg(GOLD));
+            }
+            lines.push(Line::from(safe(&path.display().to_string())).fg(BLUE));
+            &[
+                (Esc, tr("Esc Cancel", "Esc 取消")),
+                (Char('y'), tr("Y Allow once", "Y 仅允许本次")),
+            ]
+        }
+        Mode::Start(super::Assistant::Standard(path)) => {
             title = tr("Start this assistant?", "启动编程助手？");
             lines.push(title_line(format!(
                 "{}   {name}",
@@ -674,13 +1041,13 @@ fn dialog(f: &mut Frame, app: &App, area: Rect) {
             )));
             lines.push(
                 Line::from(tr(
-                    "Save first. You can load a new copy with L.",
-                    "启动前将自动存档，按 L 可读档到新副本。",
+                    "Save first. You can load a new copy with F6.",
+                    "启动前将自动存档，按 F6 可读档到新副本。",
                 ))
                 .fg(DIM),
             );
-            lines.push(Line::from(app.policy.label()).fg(GOLD));
-            let warning = match app.policy {
+            lines.push(Line::from(app.access.commands.label()).fg(GOLD));
+            let warning = match app.access.commands {
                 super::Policy::Host => tr("Only run a trusted tool.", "请只运行可信程序。"),
                 super::Policy::Sandbox(_) => tr(
                     "No interactive input or host login.",
@@ -688,11 +1055,18 @@ fn dialog(f: &mut Frame, app: &App, area: Rect) {
                 ),
             };
             lines.push(Line::from(warning).fg(GOLD));
+            lines.push(
+                Line::from(tr(
+                    "Receives inbox and shared memory.",
+                    "将提供本副本收到的结论和项目共享记忆。",
+                ))
+                .fg(DIM),
+            );
             lines.push(Line::from(safe(&path.display().to_string())).fg(BLUE));
-            tr(
-                "Y  Save and start    Any other key  Cancel",
-                "Y  存档并启动    其他键  取消",
-            )
+            &[
+                (Esc, tr("Esc Cancel", "Esc 取消")),
+                (Char('y'), tr("Y Save and start", "Y 存档并启动")),
+            ]
         }
     };
     f.render_widget(ratatui::widgets::Clear, dock);
@@ -704,11 +1078,44 @@ fn dialog(f: &mut Frame, app: &App, area: Rect) {
         .bg(PANEL);
     f.render_widget(border, rect);
     let [content, keys] = Layout::vertical([Min(1), Length(1)]).areas(body);
-    f.render_widget(
-        Paragraph::new(lines).fg(INK).wrap(Wrap { trim: false }),
-        content,
-    );
-    at(f, keys, 0, Line::from(footer).fg(MINT));
+    let text = Paragraph::new(lines).fg(INK).wrap(Wrap { trim: false });
+    app.review_clipped = matches!(app.mode, Mode::Start(_) | Mode::Confirm | Mode::Test)
+        && text.line_count(content.width) > content.height as usize;
+    let text = match &mut app.mode {
+        Mode::Relay { offset, limit, .. } => {
+            *limit = text
+                .line_count(content.width)
+                .saturating_sub(content.height as usize)
+                .min(u16::MAX as usize) as u16;
+            *offset = (*offset).min(*limit);
+            text.scroll((*offset, 0))
+        }
+        _ => text,
+    };
+    f.render_widget(text, content);
+    if app.review_clipped {
+        app.controls.buttons(
+            f,
+            keys,
+            &[(
+                Esc,
+                tr(
+                    "Esc Cancel · Enlarge to review",
+                    "Esc 取消 · 请放大窗口查看完整内容",
+                ),
+            )],
+        );
+        return;
+    }
+    // Separate confirmation from the previous dialog's primary action, so
+    // double-clicking Review cannot also launch a program.
+    if matches!(app.mode, Mode::Start(_) | Mode::Confirm | Mode::Test) {
+        let [cancel, confirm] = Layout::horizontal([Percentage(50), Percentage(50)]).areas(keys);
+        app.controls.buttons(f, cancel, &footer[..1]);
+        app.controls.buttons(f, confirm, &footer[1..]);
+    } else {
+        app.controls.buttons(f, keys, footer);
+    }
 }
 
 pub(super) fn clip(text: &str, width: usize) -> String {
@@ -742,6 +1149,9 @@ pub(super) fn tail(text: &str, width: usize) -> String {
 }
 
 pub(super) fn draw(f: &mut Frame, app: &mut App) {
+    use KeyCode::*;
+    app.controls.clear();
+    app.review_clipped = false;
     let area = f.area();
     fill(f, area, BG);
     app.too_small = area.width < 60 || area.height < 16;
@@ -759,16 +1169,16 @@ pub(super) fn draw(f: &mut Frame, app: &mut App) {
         return;
     }
     let [top, topic, panes, info, keys] =
-        Layout::vertical([Length(3), Length(2), Min(7), Length(2), Length(1)]).areas(area);
+        Layout::vertical([Length(3), Length(2), Min(7), Length(1), Length(2)]).areas(area);
     header(f, app, top);
-    let subject = if app.sample && app.policy == super::Policy::Host {
+    let subject = if app.sample && app.access.commands == super::Policy::Host {
         tr(
             "Free shipping from 50.00, including exactly 50.00",
             "订单满 50 元包邮，包含刚好 50 元的订单",
         )
         .into()
     } else {
-        app.policy.label()
+        app.access.label()
     };
     at(
         f,
@@ -782,9 +1192,25 @@ pub(super) fn draw(f: &mut Frame, app: &mut App) {
     let w = if area.width >= 91 { 29 } else { 21 };
     let [left, right] = Layout::horizontal([Length(w), Min(1)]).areas(panes);
     sidebar(f, app, left);
-    detail(f, app, right.inner(Margin::new(2, 0)));
+    let summary = demo_summary(app);
+    detail(
+        f,
+        app,
+        right.inner(Margin::new(2, 0)),
+        summary.filter(|_| !app.raw_demo),
+    );
     let hint = if app.notice.is_empty() {
-        if app.sample && matches!(app.policy, super::Policy::Sandbox(_)) {
+        if summary.is_some() && app.raw_demo {
+            tr(
+                "V  Back to the explanation    Tab  Diff / log",
+                "V 返回说明    Tab 切换代码差异和原始日志",
+            )
+        } else if summary.is_some() {
+            tr(
+                "V  Original code / log    Tab  Changes / results",
+                "V 查看原文    Tab 切换改动说明和检查结果",
+            )
+        } else if app.sample && matches!(app.access.commands, super::Policy::Sandbox(_)) {
             tr(
                 "Offline demo checks source text only.",
                 "离线沙箱演示仅检查源码文本。",
@@ -801,8 +1227,8 @@ pub(super) fn draw(f: &mut Frame, app: &mut App) {
             )
         } else {
             tr(
-                "N  New    F  Fork    R  Refresh    T  Check    Esc  Back",
-                "N 新建   F 分叉   R 刷新   T 检查   Esc 返回",
+                "Click a button below. F5 saves, F6 restores a copy.",
+                "单击下方按钮即可操作。F5 存档，F6 读档到新副本。",
             )
         }
     } else {
@@ -811,32 +1237,56 @@ pub(super) fn draw(f: &mut Frame, app: &mut App) {
     at(
         f,
         info,
-        1,
+        0,
         Line::from(format!("  {}", safe(hint))).fg(if app.notice.is_empty() { DIM } else { GOLD }),
     );
     fill(f, keys, PANEL);
-    let mut hints = vec![
-        ("↑↓", tr("Select", "选择")),
-        ("Tab", tr("View", "切换")),
-        ("S", tr("Save", "存档")),
-        ("L", tr("Load", "读档")),
-        ("A", "AI"),
-        ("Enter", tr("Apply", "写回")),
-        ("?", tr("Help", "帮助")),
-        ("Q", tr("Quit", "退出")),
+    let [primary, secondary] = Layout::vertical([Length(1), Length(1)]).areas(keys);
+    app.controls.buttons(
+        f,
+        primary,
+        &[
+            (F(4), tr("F4 New", "F4 新建")),
+            (F(5), tr("F5 Save", "F5 存档")),
+            (F(6), tr("F6 Load", "F6 读档")),
+            (F(7), tr("F7 Agent", "F7 助手")),
+            (Enter, tr("Enter Apply", "回车 写回")),
+        ],
+    );
+    let mut more = vec![
+        (
+            Esc,
+            if app.from_home {
+                tr("Esc Home", "Esc 首页")
+            } else {
+                tr("Esc Exit", "Esc 退出")
+            },
+        ),
+        (F(9), tr("F9 Team", "F9 协作")),
+        (F(1), tr("F1 Help", "F1 帮助")),
+        (F(8), tr("F8 Test", "F8 检查")),
+        (Char('f'), tr("F Fork", "F 分叉")),
+        (Char('r'), tr("R Refresh", "R 刷新")),
     ];
-    if area.width < 76 {
-        hints.remove(1);
-        hints.remove(0);
-    } else if area.width >= 94 {
-        hints.insert(2, ("T", tr("Test", "测试")));
-        hints.insert(2, ("N", tr("New", "新建")));
+    if app.sample {
+        more.insert(
+            2,
+            (
+                Char('v'),
+                if app.raw_demo {
+                    tr("V Explain", "V 说明")
+                } else {
+                    tr("V Raw", "V 原文")
+                },
+            ),
+        );
     }
-    let mut items = vec![];
-    for (key, desc) in hints {
-        items.push(format!("  {key} ").fg(MINT).bold());
-        items.push(desc.fg(INK));
+    if app.from_home {
+        more.push((Char('q'), tr("Q Quit", "Q 退出")));
     }
-    at(f, keys, 0, Line::from(items));
+    if app.access.commands == super::Policy::Host || app.access.offer_codex {
+        more.push((F(3), tr("F3 Offline", "F3 仅离线")));
+    }
+    app.controls.buttons(f, secondary, &more);
     dialog(f, app, area);
 }

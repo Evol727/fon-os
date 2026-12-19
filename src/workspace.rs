@@ -53,7 +53,7 @@ pub(crate) fn storage(root: &Path) -> Result<PathBuf> {
 }
 
 pub struct Task {
-    dir: PathBuf,
+    pub(crate) dir: PathBuf,
     pub base: String,
 }
 
