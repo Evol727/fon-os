@@ -67,7 +67,7 @@ impl Task {
             let name = entry?
                 .file_name()
                 .into_string()
-                .map_err(|_| "Invalid workspace name")?;
+                .map_err(|_| tr("Invalid workspace name.", "副本名称无效。"))?;
             if name.starts_with('.') {
                 continue;
             }
@@ -95,6 +95,15 @@ impl Task {
 
     pub fn work(&self) -> PathBuf {
         self.dir.join("work")
+    }
+
+    // Written once, even when a new copy reuses an archived copy's name.
+    pub(crate) fn created(&self) -> Result<SystemTime> {
+        let marker = self.dir.join("base").symlink_metadata()?;
+        if !marker.is_file() {
+            return Err(tr("Invalid base commit record.", "副本记录损坏。").into());
+        }
+        Ok(marker.modified()?)
     }
 
     pub fn patch(&self, other: Option<&Self>) -> Result<Vec<u8>> {

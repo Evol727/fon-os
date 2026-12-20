@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 
 mod agent;
+mod codex;
 mod compare;
+mod connector;
 mod demo;
 mod execution;
 mod git;
@@ -32,8 +34,8 @@ fn help() {
             "Fon · Try changes in local Git workspaces
 
   fon home [FOLDER]                Open the project picker or a project
-  fon studio [FOLDER]              Offline tools, optional online Codex after confirmation
-  fon lang [en|zh]                 Show or save the language. F2 switches in the UI.
+  fon studio [FOLDER]              Offline checks, F7 Codex, F10 Smart Sandbox
+  fon lang [en|zh]                 Show or save the language. F2 opens the language picker.
   fon save A TITLE                 Save A's files, including Git-visible new files
   fon saves                        List saves, newest first
   fon load ID_OR_TITLE B           Restore to a NEW workspace B
@@ -65,8 +67,8 @@ Without a sandbox, programs have host permissions. FON_LANG overrides saved lang
             "Fon · 在 Git 项目副本里试验
 
   fon home [目录]                  打开项目首页或指定的项目
-  fon studio [目录]                命令离线运行，另可逐次确认启动联网 Codex
-  fon lang [en|zh]                 查看或设置语言。界面中按 F2 切换
+  fon studio [目录]                离线检查，F7 续接 Codex，F10 智能沙箱
+  fon lang [en|zh]                 查看或设置语言。界面中按 F2 选择语言
   fon save A 名称                  保存 A 的文件进度
   fon saves                        查看存档，最新的在前
   fon load 编号或名称 B            读档到新副本 B
@@ -174,10 +176,14 @@ fn run() -> Result<u8> {
         }
         [] | ["--help" | "-h" | "help"] | [_, "--help"] => help(),
         ["--version" | "-V"] => println!("fon {}", env!("CARGO_PKG_VERSION")),
-        ["lang"] => println!("{}", tr("en", "zh")),
+        ["lang"] => println!("{}", settings::current_language().code),
         ["lang", code] => {
             settings::set_language(code)?;
-            println!("{}", tr("English saved.", "已保存简体中文设置。"));
+            println!(
+                "{} {}",
+                tr("Saved", "已保存"),
+                settings::current_language().name
+            );
         }
         ["save", name, title] => {
             let s = Save::create(&root, name, title)?;
@@ -196,12 +202,13 @@ fn run() -> Result<u8> {
             }
             for s in saves {
                 println!(
-                    "{}  {}  {}  {}  {}",
+                    "{}  {}  {}  {}  {}  {}",
                     s.id,
                     s.source,
                     &s.base[..8],
+                    s.when(),
                     s.age(),
-                    s.name
+                    s.description()
                 );
             }
         }

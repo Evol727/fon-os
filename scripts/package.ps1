@@ -1,5 +1,8 @@
 #requires -Version 7.4
-# Run after building and testing both release targets on Windows.
+# Use -Preview for a fresh local Windows build. Packaging both targets still
+# requires building and testing the release binaries first.
+param([switch]$Preview)
+
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
@@ -9,21 +12,42 @@ New-Item -ItemType Directory -Path $dist -Force | Out-Null
 $version = (Select-String -LiteralPath (Join-Path $root 'Cargo.toml') -Pattern '^version = "([^"]+)"$').Matches[0].Groups[1].Value
 $windows = Join-Path $root 'target/release/fon.exe'
 $linux = Join-Path $root 'target/x86_64-unknown-linux-musl/release/fon'
+if ($Preview) {
+    & (Join-Path $root 'dev.cmd') build --release --locked
+    if ($LASTEXITCODE -ne 0) { throw 'Preview build failed.' }
+}
 if ((& $windows --version) -ne "fon $version") { throw 'Rebuild the Windows executable.' }
-if (!(Test-Path -LiteralPath $linux)) { throw 'Build the Linux executable first.' }
+if (!$Preview -and !(Test-Path -LiteralPath $linux)) { throw 'Build the Linux executable first.' }
 
 $docs = @('LICENSE','README.md','README.zh-CN.md','CHANGELOG.md')
 $zipPath = Join-Path $dist "fon-v$version-windows-x86_64.zip"
 $tarPath = Join-Path $dist "fon-v$version-linux-x86_64.tar.gz"
 
 # Use a fresh staging directory so local files can never be swept into a release.
-$stage = Join-Path $dist ([Guid]::NewGuid().ToString('N'))
+$id = [Guid]::NewGuid().ToString('N')
+$stage = if ($Preview) {
+    Join-Path $dist "Fon-OS-v$version-local-$($id.Substring(0,8))"
+} else {
+    Join-Path $dist $id
+}
 New-Item -ItemType Directory -Path $stage | Out-Null
 foreach ($name in $docs + @('demo.cmd','tui.cmd','relay-demo.cmd')) {
     Copy-Item -LiteralPath (Join-Path $root $name) -Destination $stage
 }
 Copy-Item -LiteralPath $windows -Destination $stage
 Copy-Item -LiteralPath (Join-Path $root 'docs') -Destination $stage -Recurse
+$exe = Join-Path $stage 'fon.exe'
+if ((Get-FileHash -LiteralPath $windows).Hash -ne (Get-FileHash -LiteralPath $exe).Hash) {
+    throw 'The staged program differs from the build.'
+}
+$help = & $exe --help
+foreach ($command in 'studio','share','context') {
+    if (!($help -match "^\s*fon $command\s")) { throw "Missing command in staged build: $command" }
+}
+if ($Preview) {
+    Write-Output $stage
+    return
+}
 Compress-Archive -Path "$stage/*" -DestinationPath $zipPath -Force
 
 # Explicit modes keep the Linux CLI executable when extracted on Unix.

@@ -2,12 +2,33 @@ use crate::Result;
 use std::{
     env, fs,
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         LazyLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicUsize, Ordering},
     },
 };
+
+pub struct Language {
+    pub code: &'static str,
+    pub name: &'static str,
+}
+
+// The picker uses native names so it stays readable in an unfamiliar language.
+pub const LANGUAGES: &[Language] = &[
+    Language {
+        code: "en",
+        name: "English",
+    },
+    Language {
+        code: "zh",
+        name: "简体中文",
+    },
+];
+
+fn language_index(code: &str) -> Option<usize> {
+    LANGUAGES.iter().position(|language| language.code == code)
+}
 
 pub fn state_dir() -> Option<PathBuf> {
     let var = |name| {
@@ -25,56 +46,71 @@ pub fn state_dir() -> Option<PathBuf> {
     })
 }
 
-fn read_language() -> Option<String> {
+fn read_language() -> Option<usize> {
     let path = state_dir()?.join("language.txt");
     let meta = path.symlink_metadata().ok()?;
     if !meta.is_file() || meta.len() > 16 {
         return None;
     }
     let code = fs::read_to_string(path).ok()?;
-    matches!(code.trim(), "en" | "zh").then(|| code.trim().to_string())
+    language_index(code.trim())
 }
 
-fn env_language(key: &str) -> Option<String> {
-    env::var(key).ok().filter(|s| !s.trim().is_empty())
+fn env_language(key: &str) -> Option<usize> {
+    env::var(key)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| locale_index(&s))
 }
 
 #[cfg(windows)]
-fn system_chinese() -> bool {
+fn system_language() -> usize {
     // Explorer starts executables without a POSIX locale, and terminal
     // launchers frequently inject a neutral C.UTF-8 locale on Chinese systems.
-    fon_appcontainer::chinese_display_language()
+    locale_index(if fon_appcontainer::chinese_display_language() {
+        "zh"
+    } else {
+        "en"
+    })
 }
 
 #[cfg(not(windows))]
-fn system_chinese() -> bool {
+fn system_language() -> usize {
     ["LC_ALL", "LC_MESSAGES", "LANG"]
         .into_iter()
         .find_map(env_language)
-        .is_some_and(|s| chinese_locale(&s))
+        .unwrap_or(0)
 }
 
-fn chinese_locale(s: &str) -> bool {
-    s.trim()
+fn locale_index(locale: &str) -> usize {
+    let code = locale
+        .trim()
         .split(['-', '_', '.', '@'])
         .next()
-        .is_some_and(|lang| lang.eq_ignore_ascii_case("zh"))
+        .unwrap_or_default();
+    language_index(&code.to_ascii_lowercase()).unwrap_or(0)
 }
 
 // Explicit overrides are temporary. A launcher default must never hide a saved choice.
-static CHINESE: LazyLock<AtomicBool> = LazyLock::new(|| {
-    let language = env_language("FON_LANG")
-        .or_else(read_language)
-        .or_else(|| env_language("FON_DEFAULT_LANG"));
-    AtomicBool::new(
-        language
-            .as_deref()
-            .map_or_else(system_chinese, chinese_locale),
+static LANGUAGE: LazyLock<AtomicUsize> = LazyLock::new(|| {
+    AtomicUsize::new(
+        env_language("FON_LANG")
+            .or_else(read_language)
+            .or_else(|| env_language("FON_DEFAULT_LANG"))
+            .unwrap_or_else(system_language),
     )
 });
 
+pub fn current_language_index() -> usize {
+    LANGUAGE.load(Ordering::Relaxed)
+}
+
+pub fn current_language() -> &'static Language {
+    &LANGUAGES[current_language_index()]
+}
+
 pub fn is_chinese() -> bool {
-    CHINESE.load(Ordering::Relaxed)
+    current_language().code == "zh"
 }
 
 pub fn tr<'a>(en: &'a str, zh: &'a str) -> &'a str {
@@ -82,20 +118,29 @@ pub fn tr<'a>(en: &'a str, zh: &'a str) -> &'a str {
 }
 
 pub fn set_language(code: &str) -> Result<()> {
-    let chinese = match code {
-        "zh" => true,
-        "en" => false,
-        _ => return Err(tr("Choose en or zh.", "请选择 en 或 zh。").into()),
-    };
-    CHINESE.store(chinese, Ordering::Relaxed);
+    let index = language_index(code).ok_or_else(|| {
+        let codes: Vec<_> = LANGUAGES.iter().map(|lang| lang.code).collect();
+        format!(
+            "{} {}",
+            tr("Supported languages", "支持的语言"),
+            codes.join(", ")
+        )
+    })?;
+    LANGUAGE.store(index, Ordering::Relaxed);
     let dir = state_dir().ok_or(tr("No settings folder.", "找不到设置目录。"))?;
-    fs::create_dir_all(&dir)?;
-    let path = dir.join("language.txt");
+    write_file(&dir.join("language.txt"), &format!("{code}\n"))
+}
+
+pub fn write_file(path: &Path, contents: &str) -> Result<()> {
+    let dir = path
+        .parent()
+        .ok_or(tr("No settings folder.", "找不到设置目录。"))?;
+    fs::create_dir_all(dir)?;
     // Publish the complete setting at once, without following an existing file link.
-    let temp = dir.join(format!(".language-{}.tmp", std::process::id()));
+    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     let mut file = fs::File::create_new(&temp)?;
     let result = (|| {
-        writeln!(file, "{code}")?;
+        file.write_all(contents.as_bytes())?;
         drop(file);
         fs::rename(&temp, path)
     })();
@@ -105,12 +150,11 @@ pub fn set_language(code: &str) -> Result<()> {
     Ok(result?)
 }
 
-pub fn toggle_language() -> String {
-    let code = tr("zh", "en");
-    if set_language(code).is_err() {
+pub fn choose_language(language: &Language) -> String {
+    if set_language(language.code).is_err() {
         tr(
-            "Language changed for this session only. Could not save.",
-            "已切换语言，设置无法保存，仅本次有效。",
+            "Could not save. This language applies to this session only.",
+            "语言设置无法保存，仅本次有效。",
         )
     } else if env_language("FON_LANG").is_some() {
         tr(
@@ -119,8 +163,8 @@ pub fn toggle_language() -> String {
         )
     } else {
         tr(
-            "English selected. Fon will remember your choice.",
-            "已切换为简体中文，下次打开时会记住。",
+            "Language saved. Fon will remember your choice.",
+            "语言已保存，下次打开时会记住。",
         )
     }
     .into()

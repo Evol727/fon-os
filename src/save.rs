@@ -1,6 +1,7 @@
 //! A save holds the binary diff against a specific commit plus the expected Git tree.
 //! Titles never become paths. A load is only published after verifying the restored tree.
 use crate::{Result, Task, directory, git, tr, workspace};
+use chrono::{DateTime, Local};
 use std::{
     fs,
     io::{self, Write},
@@ -9,11 +10,21 @@ use std::{
 };
 
 #[derive(Clone, Debug, PartialEq)]
+pub enum Reason {
+    Manual,
+    Quick,
+    BeforeAgent(String),
+    Demo,
+    Legacy,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Save {
     pub id: u64,
     pub name: String,
     pub source: String,
     pub base: String,
+    pub reason: Reason,
     tree: String,
 }
 
@@ -61,6 +72,33 @@ fn now() -> u64 {
 
 impl Save {
     pub fn create(root: &Path, source: &str, title: &str) -> Result<Self> {
+        Self::record(root, source, title, Reason::Manual)
+    }
+
+    pub fn quick(root: &Path, source: &str) -> Result<Self> {
+        Self::record(root, source, tr("Quick save", "快速存档"), Reason::Quick)
+    }
+
+    pub fn before_demo(root: &Path, source: &str) -> Result<Self> {
+        Self::record(
+            root,
+            source,
+            tr("Before demo edit", "演示脚本修改前"),
+            Reason::Demo,
+        )
+    }
+
+    pub fn before_agent(root: &Path, source: &str, tool: &str) -> Result<Self> {
+        let tool = tool.chars().take(48).collect::<String>();
+        validate_title(&tool)?;
+        let title = format!("{} {tool}", tr("Before", "启动前"))
+            .chars()
+            .take(48)
+            .collect::<String>();
+        Self::record(root, source, &title, Reason::BeforeAgent(tool))
+    }
+
+    fn record(root: &Path, source: &str, title: &str, reason: Reason) -> Result<Self> {
         let name = title.trim();
         validate_title(name)?;
         let task = Task::open(root, source)?;
@@ -78,6 +116,7 @@ impl Save {
             source: source.into(),
             name: name.into(),
             base: task.base,
+            reason,
             tree,
         };
         let temp = saves.join(format!(".writing-{}-{}", save.id, std::process::id()));
@@ -88,6 +127,16 @@ impl Save {
                 save.base, save.tree
             );
             write_file(&temp, "info", header.as_bytes())?;
+            // Keep v1 readable by older releases. Publish the reason with the patch,
+            // never infer authority or intent from a user-supplied title.
+            let reason = match &save.reason {
+                Reason::Manual => "manual".into(),
+                Reason::Quick => "quick".into(),
+                Reason::BeforeAgent(tool) => format!("agent\t{tool}"),
+                Reason::Demo => "demo".into(),
+                Reason::Legacy => unreachable!(),
+            };
+            write_file(&temp, "reason", reason.as_bytes())?;
             write_file(&temp, "changes.patch", &patch)?;
             loop {
                 let path = saves.join(save.id.to_string());
@@ -128,10 +177,26 @@ impl Save {
         }
         workspace::validate(source)?;
         validate_title(name)?;
+        let reason = if dir.join("reason").try_exists()? {
+            let text = String::from_utf8(read_file(&dir, "reason")?)?;
+            match text.as_str() {
+                "manual" => Reason::Manual,
+                "quick" => Reason::Quick,
+                "demo" => Reason::Demo,
+                other => {
+                    let tool = other.strip_prefix("agent\t").ok_or(invalid)?;
+                    validate_title(tool)?;
+                    Reason::BeforeAgent(tool.into())
+                }
+            }
+        } else {
+            Reason::Legacy
+        };
         Ok(Self {
             id,
             source: source.to_string(),
             name: name.to_string(),
+            reason,
             base: base.to_string(),
             tree: tree.to_string(),
         })
@@ -177,6 +242,37 @@ impl Save {
             .into());
         }
         Ok(item)
+    }
+
+    pub fn before_for(&self, source: Option<&str>) -> bool {
+        self.before_edit() && source == Some(&self.source)
+    }
+
+    pub fn before_edit(&self) -> bool {
+        matches!(self.reason, Reason::BeforeAgent(_) | Reason::Demo)
+    }
+
+    pub fn when(&self) -> String {
+        i64::try_from(self.id)
+            .ok()
+            .and_then(DateTime::from_timestamp_millis)
+            .filter(|time| time.timestamp() <= 253_402_300_799)
+            .map(|time| {
+                time.with_timezone(&Local)
+                    .format("%Y-%m-%d %H:%M")
+                    .to_string()
+            })
+            .unwrap_or_else(|| tr("Unknown time", "时间未知").into())
+    }
+
+    pub fn description(&self) -> String {
+        match &self.reason {
+            Reason::BeforeAgent(tool) => format!("{} · {tool}", tr("Before AI", "AI 动手前")),
+            Reason::Quick => tr("Quick save", "快速存档").into(),
+            Reason::Demo => tr("Before AI · simulated edit", "AI 动手前 · 本地模拟").into(),
+            Reason::Manual => format!("{} · {}", tr("Manual", "手动"), self.name),
+            Reason::Legacy => format!("{} · {}", tr("Legacy", "旧版"), self.name),
+        }
     }
 
     pub fn age(&self) -> String {

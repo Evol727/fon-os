@@ -105,12 +105,16 @@ pub fn prepare(
         return Err(tr("Assistant not found.", "找不到助手程序。").into());
     }
     let task = Task::open(root, name)?;
-    let title = format!(
-        "{} {}",
-        tr("Before", "启动前"),
-        path.file_stem().unwrap_or_default().to_string_lossy()
-    );
-    let saved = Save::create(root, name, &title.chars().take(48).collect::<String>())?;
+    let tool = path.file_stem().unwrap_or_default().to_string_lossy();
+    let saved = Save::before_agent(root, name, &tool).map_err(|error| {
+        format!(
+            "{} {error}",
+            tr(
+                "Auto-save failed. Assistant not started.",
+                "自动存档失败，未启动助手。"
+            )
+        )
+    })?;
     let mut cmd = execution::program(
         &task,
         name,

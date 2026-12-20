@@ -457,6 +457,105 @@ fn assistant_command_runs_inside_copy_and_can_recover_from_auto_save() {
 }
 
 #[test]
+fn distinguishes_an_empty_repository_from_git_access_errors() {
+    let p = Project::new("no head");
+    let empty = p.0.join("empty");
+    fs::create_dir(&empty).unwrap();
+    p.git(&["init", "-q", "empty"]);
+    let create = |path: &std::path::Path| {
+        let output = p
+            .command()
+            .current_dir(path)
+            .env("FON_LANG", "zh")
+            .args(["new", "A"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        String::from_utf8(output.stderr).unwrap()
+    };
+    assert!(create(&empty).contains("请先提交一次"));
+    let invalid = p.0.join("invalid");
+    fs::create_dir(&invalid).unwrap();
+    fs::write(invalid.join(".git"), "not a git directory").unwrap();
+    let message = create(&invalid);
+    assert!(
+        message.contains("Git") && !message.contains("请先提交一次"),
+        "{message}"
+    );
+}
+
+#[test]
+fn unable_to_save_blocks_the_assistant_before_it_can_edit() {
+    let p = Project::new("blocked save");
+    ok(p.fon(&["new", "A"]));
+    fs::write(p.0.join(".fon/saves"), "blocked").unwrap();
+    for (lang, expected) in [("en", "Assistant not started"), ("zh", "未启动助手")] {
+        let out = p
+            .command()
+            .env("FON_LANG", lang)
+            .args(["agent", "A", "git", "--", "mv", "note.txt", "launched.txt"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(expected),
+            "{out:?}"
+        );
+        assert!(p.work("A").join("note.txt").is_file());
+        assert!(!p.work("A").join("launched.txt").exists());
+        assert_eq!(
+            fs::read_to_string(p.0.join(".fon/saves")).unwrap(),
+            "blocked"
+        );
+    }
+}
+
+#[test]
+fn timeline_distinguishes_titles_and_remains_compatible_with_legacy_saves() {
+    let p = Project::new("timeline");
+    ok(p.fon(&["new", "A"]));
+    let old = ok(p.fon(&["save", "A", "启动前 git"]));
+    let id = old.split_whitespace().next().unwrap();
+    fs::remove_file(p.0.join(".fon/saves").join(id).join("reason")).unwrap();
+    ok(p.fon(&["save", "A", "Before git"]));
+    ok(p.fon(&["agent", "A", "git", "--", "mv", "note.txt", "result.txt"]));
+    for (lang, labels) in [
+        (
+            "en",
+            [
+                "Before AI · git",
+                "Manual · Before git",
+                "Legacy · 启动前 git",
+            ],
+        ),
+        (
+            "zh",
+            ["AI 动手前 · git", "手动 · Before git", "旧版 · 启动前 git"],
+        ),
+    ] {
+        let list = ok(p
+            .command()
+            .env("FON_LANG", lang)
+            .arg("saves")
+            .output()
+            .unwrap());
+        assert_eq!(list.lines().count(), labels.len());
+        for (line, label) in list.lines().zip(labels) {
+            assert!(line.contains(label), "{line}");
+            assert!(
+                line.split_whitespace()
+                    .nth(3)
+                    .is_some_and(|date| date.len() == 10 && date.contains('-'))
+            );
+        }
+    }
+    ok(p.fon(&["load", id, "B"]));
+    assert!(p.work("B").join("note.txt").is_file());
+    assert!(p.work("A").join("result.txt").is_file());
+    assert!(p.git(&["status", "--porcelain"]).is_empty());
+}
+
+#[test]
 fn sandbox_invalid_setting_or_unavailable_program_fails_closed() {
     let p = Project::new("sandbox-closed");
     ok(p.fon(&["new", "A"]));
@@ -501,6 +600,27 @@ fn script<'a>(windows: &'a str, linux: &'a str) -> Vec<&'a str> {
         ]
     } else {
         vec!["/bin/bash", "-c", linux]
+    }
+}
+
+#[test]
+fn connector_key_stays_out_of_project_and_agent_environments() {
+    let p = Project::new("connector credential");
+    ok(p.fon(&["new", "A"]));
+    let probe = script(
+        "if ($env:FON_OPENAI_API_KEY) {exit 23}",
+        "test -z \"$FON_OPENAI_API_KEY\"",
+    );
+    for command in [
+        vec!["run", "A", "--", probe[0]],
+        vec!["agent", "A", probe[0], "--"],
+    ] {
+        ok(p.command()
+            .env("FON_OPENAI_API_KEY", "synthetic")
+            .args(command)
+            .args(&probe[1..])
+            .output()
+            .unwrap());
     }
 }
 

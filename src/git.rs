@@ -6,7 +6,9 @@ use std::process::{Command, Stdio};
 // A caller running Fon inside a hook may have Git pointed at the parent project.
 pub fn in_dir(program: &str, dir: &Path) -> Command {
     let mut cmd = Command::new(program);
-    cmd.current_dir(dir);
+    // The one-shot connector credential belongs only to Fon. Never pass it
+    // through to Git, a project command, an assistant or its descendants.
+    cmd.current_dir(dir).env_remove(crate::connector::KEY_ENV);
     for key in [
         "GIT_DIR",
         "GIT_WORK_TREE",
@@ -29,8 +31,8 @@ pub fn command(dir: &Path) -> Command {
     cmd
 }
 
-pub fn output(cmd: &mut Command) -> Result<Vec<u8>> {
-    let result = cmd.output().map_err(|e| {
+fn run_git(cmd: &mut Command) -> Result<std::process::Output> {
+    cmd.output().map_err(|e| {
         format!(
             "{} {e}",
             tr(
@@ -38,7 +40,12 @@ pub fn output(cmd: &mut Command) -> Result<Vec<u8>> {
                 "无法运行 Git，请检查安装。"
             )
         )
-    })?;
+        .into()
+    })
+}
+
+pub fn output(cmd: &mut Command) -> Result<Vec<u8>> {
+    let result = run_git(cmd)?;
     if !result.status.success() {
         return Err(git_error(&result.stderr));
     }
@@ -53,14 +60,18 @@ pub fn head(dir: &Path) -> Result<String> {
         )
         .into());
     }
-    let head =
-        output(command(dir).args(["rev-parse", "--verify", "--quiet", "HEAD"])).map_err(|_| {
-            tr(
-                "No valid HEAD. Make a first Git commit before creating a workspace.",
-                "没有可用的 Git 提交，请先提交一次。",
-            )
-        })?;
-    Ok(String::from_utf8(head)?.trim().into())
+    let result = run_git(command(dir).args(["rev-parse", "--verify", "--quiet", "HEAD"]))?;
+    if result.status.code() == Some(1) && result.stderr.is_empty() {
+        return Err(tr(
+            "No valid HEAD. Make a first Git commit before creating a workspace.",
+            "没有可用的 Git 提交，请先提交一次。",
+        )
+        .into());
+    }
+    if !result.status.success() {
+        return Err(git_error(&result.stderr));
+    }
+    Ok(String::from_utf8(result.stdout)?.trim().into())
 }
 
 pub fn clean_head(dir: &Path) -> Result<String> {
@@ -411,7 +422,14 @@ pub fn apply(dir: &Path, patch: &[u8], check_only: bool) -> Result<()> {
 
 fn git_error(stderr: &[u8]) -> Box<dyn std::error::Error> {
     let detail = String::from_utf8_lossy(stderr);
-    let label = tr("Git:", "Git 操作失败，原始提示如下。");
+    let label = if detail.contains("dubious ownership") || detail.contains("safe.directory") {
+        tr(
+            "Git refused access. Check the folder owner.",
+            "Git 拒绝访问。请核对项目文件夹的所有者。",
+        )
+    } else {
+        tr("Git:", "Git 操作失败，原始提示如下。")
+    };
     format!("{label}{}{}", tr(" ", "\n"), detail.trim()).into()
 }
 

@@ -1,17 +1,17 @@
 use super::{App, KeyCode, Mode, Result, Save, tr};
-use crate::agent;
+use crate::{agent, codex};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
 pub(super) enum Assistant {
     Standard(PathBuf),
-    OnlineCodex(PathBuf),
+    OnlineCodex(PathBuf, Option<codex::Chat>),
 }
 
 impl Assistant {
     pub fn path(&self) -> &Path {
         match self {
-            Self::Standard(path) | Self::OnlineCodex(path) => path,
+            Self::Standard(path) | Self::OnlineCodex(path, _) => path,
         }
     }
 
@@ -21,8 +21,8 @@ impl Assistant {
     ) -> Result<(super::Policy, &'static [&'static str])> {
         match self {
             Self::Standard(_) => Ok((access.commands, &[])),
-            Self::OnlineCodex(path) => {
-                if !access.offer_codex || agent::resolve("codex").as_ref() != Some(path) {
+            Self::OnlineCodex(path, _) => {
+                if !access.can_request_network || agent::resolve("codex").as_ref() != Some(path) {
                     return Err(tr(
                         "Codex unavailable or changed. Review the program again.",
                         "联网 Codex 不可用或路径已变化，请重新核对。",
@@ -36,6 +36,10 @@ impl Assistant {
                         "workspace-write",
                         "--ask-for-approval",
                         "on-request",
+                        "--config",
+                        "sandbox_workspace_write.network_access=false",
+                        "--config",
+                        "sandbox_workspace_write.writable_roots=[]",
                     ],
                 ))
             }
@@ -77,21 +81,29 @@ pub(super) fn launch(
 ) -> Result<String> {
     let (policy, args) = assistant.settings(access)?;
     let path = assistant.path();
-    let (save, task, cmd) = agent::prepare(root, name, path, args)?;
-    #[cfg(windows)]
-    let cmd = {
-        let mut cmd = cmd;
-        if matches!(assistant, Assistant::OnlineCodex(_)) {
-            agent::desktop_codex(&mut cmd);
-        }
-        cmd
-    };
+    let (save, task, mut cmd) = agent::prepare(root, name, path, args)?;
     println!(
         "{} {}   /   {name}   /   {}",
         tr("Saved", "已自动存档"),
         save.id,
         path.display()
     );
+    if let Assistant::OnlineCodex(_, chat) = &assistant {
+        #[cfg(windows)]
+        agent::desktop_codex(&mut cmd);
+        if let Some(chat) = chat {
+            if chat.origin == codex::Origin::Project {
+                println!(
+                    "{}",
+                    tr(
+                        "Bringing the selected chat into this copy…",
+                        "正在把所选对话接入当前副本…"
+                    )
+                );
+            }
+            chat.configure(root, &task, &mut cmd)?;
+        }
+    }
     let status = crate::execution::status(policy, &task, cmd, crate::execution::Purpose::Task)?;
     if matches!(status, crate::execution::Outcome::TimedOut(_)) {
         return Ok(format!("{status}  #{}", save.id));
@@ -100,6 +112,11 @@ pub(super) fn launch(
         tr(
             "Assistant closed. Review edits or load with F6.",
             "助手已退出。请检查改动，按 F6 可读档。",
+        )
+    } else if matches!(assistant, Assistant::OnlineCodex(_, Some(_))) {
+        tr(
+            "Codex stopped. Check the chat and CLI version with F7.",
+            "Codex 已停止。请核对对话和工具版本，按 F7 重选。",
         )
     } else {
         tr(
@@ -125,13 +142,19 @@ impl App<'_> {
     }
 
     pub(super) fn next_name(&self) -> String {
-        for i in 0..=self.rows.len() {
+        Self::unused_name(&self.rows)
+    }
+
+    fn unused_name(rows: &[super::Attempt]) -> String {
+        let used: std::collections::HashSet<_> =
+            rows.iter().map(|r| r.name.to_ascii_lowercase()).collect();
+        for i in 0..=rows.len() {
             let hint = if i < 26 {
                 ((b'A' + i as u8) as char).to_string()
             } else {
                 format!("work-{}", i + 1)
             };
-            if !self.rows.iter().any(|r| r.name.eq_ignore_ascii_case(&hint)) {
+            if !used.contains(&hint.to_ascii_lowercase()) {
                 return hint;
             }
         }
@@ -153,10 +176,14 @@ impl App<'_> {
     pub(super) fn action_key(&mut self, key: KeyCode) -> Result<()> {
         use KeyCode::*;
         if key == Esc {
-            self.mode = Mode::Browse;
+            if matches!(self.mode, Mode::Chats { .. }) {
+                self.choose_agent();
+            } else {
+                self.mode = Mode::Browse;
+            }
             return Ok(());
         }
-        let default_name = self.next_name();
+        let default_name = || Self::unused_name(&self.rows);
         let source = self.selected().map(|row| row.name.clone());
         match &mut self.mode {
             Mode::Relay { offset, limit, .. } => match key {
@@ -227,12 +254,11 @@ impl App<'_> {
                 }
                 Enter => {
                     let source = source.ok_or(tr("No workspace", "请先选择一个工作区。"))?;
-                    let name = if input.trim().is_empty() {
-                        tr("Quick save", "快速存档")
+                    let save = if input.trim().is_empty() {
+                        Save::quick(self.root, &source)?
                     } else {
-                        input.trim()
+                        Save::create(self.root, &source, input.trim())?
                     };
-                    let save = Save::create(self.root, &source, name)?;
                     self.notice = format!(
                         "{}  {}   ·   F6  {}",
                         tr("Saved", "已存档"),
@@ -244,6 +270,14 @@ impl App<'_> {
                 _ => (),
             },
             Mode::History { entries, index } => match key {
+                Tab | BackTab => {
+                    if let Some(i) = entries
+                        .iter()
+                        .position(|save| save.before_for(source.as_deref()))
+                    {
+                        *index = i;
+                    }
+                }
                 Enter => {
                     self.mode = Mode::Restore {
                         entry: entries[*index].clone(),
@@ -259,7 +293,7 @@ impl App<'_> {
                 }
                 Enter => {
                     let target = if input.is_empty() {
-                        default_name
+                        default_name()
                     } else {
                         input.clone()
                     };
@@ -282,15 +316,33 @@ impl App<'_> {
                         "CLI unavailable. Install it or choose a custom path.",
                         "未找到工具。请先安装，或选择自定义路径。",
                     ))?;
-                    self.mode = Mode::Start(
-                        if self.access.offer_codex && agent::TOOLS[*index].1 == "codex" {
-                            Assistant::OnlineCodex(path)
+                    self.mode =
+                        if self.access.can_request_network && agent::TOOLS[*index].1 == "codex" {
+                            let chats = codex::discover(self.root, &self.rows[self.selected].task);
+                            Mode::Chats {
+                                path,
+                                chats,
+                                index: 0,
+                            }
                         } else {
-                            Assistant::Standard(path)
-                        },
-                    );
+                            Mode::Start(Assistant::Standard(path))
+                        };
                 }
                 _ => cycle(index, paths.len() + 1, key),
+            },
+            Mode::Chats { path, chats, index } => match key {
+                Enter => {
+                    self.mode = Mode::Start(Assistant::OnlineCodex(
+                        path.clone(),
+                        chats.get(*index).cloned(),
+                    ));
+                }
+                Char('n' | 'N') => *index = chats.len(),
+                Char('r' | 'R') => {
+                    *chats = codex::discover(self.root, &self.rows[self.selected].task);
+                    *index = 0;
+                }
+                _ => cycle(index, chats.len() + 1, key),
             },
             Mode::Custom(input) => match key {
                 Char(c) => append(input, &c.to_string(), 4096),

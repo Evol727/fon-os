@@ -11,6 +11,7 @@ use ratatui::{
 pub(super) enum Target {
     Key(KeyCode),
     Row(usize),
+    Favorite(usize),
     Logs(bool),
 }
 

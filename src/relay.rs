@@ -355,39 +355,11 @@ fn check_key(key: &str) -> Result<()> {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         || matches!(key, "constructor" | "prototype")
-        || sensitive(&format!("{key}="))
+        || crate::protection::sensitive_text(&format!("{key}="))
     {
         return Err(invalid().into());
     }
     Ok(())
-}
-
-fn sensitive(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    let compact = lower.replace([' ', '\'', '"', '-', '_'], "");
-    [
-        "password",
-        "passwd",
-        "apikey",
-        "accesstoken",
-        "secret",
-        "privatekey",
-        "authorization:",
-        "bearer",
-        "token=",
-        "token:",
-        "密码",
-        "密钥",
-    ]
-    .iter()
-    .any(|p| compact.contains(p))
-        || lower
-            .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_'))
-            .any(|word| {
-                ["sk-", "ghp_", "github_pat_", "xoxb-", "akia", "eyjh"]
-                    .iter()
-                    .any(|p| word.starts_with(p))
-            })
 }
 
 fn check_text(text: &str) -> Result<()> {
@@ -403,7 +375,7 @@ fn check_text(text: &str) -> Result<()> {
         )
         .into());
     }
-    if sensitive(text) {
+    if crate::protection::sensitive_text(text) {
         return Err(tr(
             "Possible credential. Nothing shared.",
             "疑似含凭据，已拒绝共享。",

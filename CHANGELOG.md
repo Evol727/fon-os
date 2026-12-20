@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.1.0-alpha.6](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.6) · Continue Your Work · 2026-12-20
+
+- Choose a local Codex chat in Studio. Fork from the original project, resume a specific copy or start blank. Each launch still requires a fresh approval and a successful save.
+- F2 and the language button open one picker. Confirm explicitly or cancel without losing a draft.
+- F10 previews Smart Sandbox. Diagnose checks locally and optionally review a single text request before sending it to OpenAI. Project checks stay offline and F3 locks both online entry points.
+- Reuse the local Windows Rust toolchain when running this repository's `dev.cmd` inside a Fon copy.
+- Check Git, Codex and platform sandbox prerequisites on Home with F1. Git ownership errors now have a separate explanation from repositories with no commits.
+- Pin projects, update missing paths and continue with the last selected copy. Demos, commands and permission grants stay out of project history.
+- Browse manual and automatic saves by local time, source and reason. Tab in F6 selects the latest pre-edit save for the active copy. The shipping demo includes a simulated save. Earlier saves remain readable.
+- Keep text entry separate from shortcuts and show why an assistant stayed closed when automatic saving failed.
+
 ## [0.1.0-alpha.5](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.5) · Workspace Collaboration · 2026-12-19
 
 - F9 opens the workspace inbox and project memory. Task commands and assistants receive a bounded JSON snapshot and can publish a single explicit result on success. Offline tools exchange data without access to the host message store.

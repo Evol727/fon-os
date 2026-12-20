@@ -64,6 +64,34 @@ pub fn sensitive(name: &str) -> bool {
     .any(|ext| name.ends_with(ext))
 }
 
+pub(crate) fn sensitive_text(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let compact = lower.replace([' ', '\'', '"', '-', '_'], "");
+    [
+        "password",
+        "passwd",
+        "apikey",
+        "accesstoken",
+        "secret",
+        "privatekey",
+        "authorization:",
+        "bearer",
+        "token=",
+        "token:",
+        "密码",
+        "密钥",
+    ]
+    .iter()
+    .any(|p| compact.contains(p))
+        || lower
+            .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_'))
+            .any(|word| {
+                ["sk-", "ghp_", "github_pat_", "xoxb-", "akia", "eyjh"]
+                    .iter()
+                    .any(|p| word.starts_with(p))
+            })
+}
+
 pub fn sensitive_path(git_path: &[u8]) -> bool {
     git_path
         .split(|&b| b == b'/')

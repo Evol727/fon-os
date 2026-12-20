@@ -1,7 +1,11 @@
 mod actions;
 mod demo;
+mod health;
 mod home;
 mod input;
+mod language;
+mod projects;
+mod smart;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -23,46 +27,46 @@ use std::{
     time::Duration,
 };
 
-/// Only an explicit studio launch can offer Codex outside Fon's sandbox.
+/// Only Studio can offer one-shot network access to the connector or Codex.
 /// An offline requirement from flags, the environment, or F3 always wins.
 #[derive(Clone, Copy)]
 pub struct Access {
     commands: Policy,
-    offer_codex: bool,
+    can_request_network: bool,
 }
 
 impl From<Policy> for Access {
     fn from(commands: Policy) -> Self {
         Self {
             commands,
-            offer_codex: false,
+            can_request_network: false,
         }
     }
 }
 
 impl Access {
     pub fn studio(mut commands: Policy) -> Result<Self> {
-        let offer_codex = commands == Policy::Host;
+        let can_request_network = commands == Policy::Host;
         commands.enable()?;
         Ok(Self {
             commands,
-            offer_codex,
+            can_request_network,
         })
     }
 
     fn lock(&mut self) -> Result<()> {
         self.commands.enable()?;
-        self.offer_codex = false;
+        self.can_request_network = false;
         Ok(())
     }
 
     fn label(self) -> String {
-        if let (true, Policy::Sandbox(limit)) = (self.offer_codex, self.commands) {
+        if let (true, Policy::Sandbox(limit)) = (self.can_request_network, self.commands) {
             format!(
                 "{} {}{}",
                 tr(
-                    "Codex by consent · Other tools offline",
-                    "Codex 逐次确认联网 · 其他命令离线"
+                    "Ask before going online · Offline checks",
+                    "联网逐次确认 · 项目检查离线"
                 ),
                 limit.as_secs(),
                 tr("s", " 秒")
@@ -120,8 +124,27 @@ enum Mode {
         paths: Vec<Option<PathBuf>>,
         index: usize,
     },
+    Chats {
+        path: PathBuf,
+        chats: Vec<crate::codex::Chat>,
+        index: usize,
+    },
     Custom(String),
     Start(Assistant),
+    Smart(Box<smart::Panel>),
+}
+
+impl Mode {
+    fn editing(&self) -> bool {
+        matches!(
+            self,
+            Self::Name { .. }
+                | Self::Save(_)
+                | Self::Restore { .. }
+                | Self::Custom(_)
+                | Self::Compose { .. }
+        )
+    }
 }
 
 struct App<'a> {
@@ -146,6 +169,7 @@ struct App<'a> {
     from_home: bool,
     back: bool,
     controls: Controls,
+    language: language::Picker,
 }
 
 impl<'a> App<'a> {
@@ -177,6 +201,7 @@ impl<'a> App<'a> {
             from_home: false,
             back: false,
             controls: Controls::default(),
+            language: language::Picker::default(),
         };
         app.reload(!command.is_empty(), "")?;
         Ok(app)
@@ -214,6 +239,9 @@ impl<'a> App<'a> {
 
     // Run at most one child at once. Check failures never skip a later copy.
     fn advance(&mut self) -> Result<()> {
+        if let Mode::Smart(panel) = &mut self.mode {
+            panel.poll();
+        }
         let Some(row) = self.rows.get_mut(self.next) else {
             return Ok(());
         };
@@ -271,6 +299,25 @@ impl<'a> App<'a> {
         self.rows.get(self.selected)
     }
 
+    fn resume(&mut self, projects: &projects::Projects) {
+        let Some(last) = projects.find(self.root).filter(|p| !p.selected.is_empty()) else {
+            return;
+        };
+        if let Some(index) = self.rows.iter().position(|row| row.name == last.selected) {
+            self.selected = index;
+        } else {
+            self.notice = format!(
+                "{} {} · {}",
+                tr("Missing copy", "找不到副本"),
+                last.selected,
+                tr(
+                    "Choose another or use F6 to restore.",
+                    "请选择其他副本，或按 F6 读档。"
+                )
+            );
+        }
+    }
+
     fn confirm(&self) -> Result<()> {
         let row = self
             .selected()
@@ -304,23 +351,40 @@ impl<'a> App<'a> {
             return Ok(false);
         }
         let code = key.code;
-        if code == F(2) {
-            self.notice = crate::settings::toggle_language();
-            return Ok(false);
-        }
-        if self.too_small {
-            self.mode = Mode::Browse;
-            return Ok(matches!(code, Char('q' | 'Q') | Esc));
-        }
-        if code == F(3) && self.access.offer_codex {
+        if code == F(3) && self.access.can_request_network && !self.mode.editing() {
             self.access.lock()?;
-            if matches!(self.mode, Mode::Start(_)) {
+            if matches!(
+                self.mode,
+                Mode::Start(_) | Mode::Chats { .. } | Mode::Smart(_)
+            ) {
                 self.mode = Mode::Browse;
             }
             self.notice = self.access.label();
             return Ok(false);
         }
+        if !self.too_small && self.language.handle(code, &mut self.notice) {
+            return Ok(false);
+        }
+        if self.too_small {
+            if self.language.open() {
+                if code == Esc {
+                    self.language.handle(code, &mut self.notice);
+                }
+                return Ok(matches!(code, Char('q' | 'Q')));
+            }
+            if self.mode.editing() && matches!(code, Char(_)) {
+                return Ok(false);
+            }
+            self.mode = Mode::Browse;
+            return Ok(matches!(code, Char('q' | 'Q') | Esc));
+        }
         if self.review_clipped && matches!(code, Char('y' | 'Y')) {
+            return Ok(false);
+        }
+        if let Mode::Smart(panel) = &mut self.mode {
+            if panel.key(code, self.root, self.access)? {
+                self.mode = Mode::Browse;
+            }
             return Ok(false);
         }
         if !matches!(
@@ -454,7 +518,17 @@ impl<'a> App<'a> {
                 }
             }
             F(9) if self.selected().is_some() => self.open_relay()?,
-            Char('s' | 'a') | F(9) if self.selected().is_none() => {
+            F(10) if self.access.commands == Policy::Host => {
+                self.notice = tr(
+                    "Open fon studio for Smart Sandbox.",
+                    "请从工作台 fon studio 打开智能沙箱。",
+                )
+                .into();
+            }
+            F(10) if self.selected().is_some() => {
+                self.mode = Mode::Smart(Box::new(smart::Panel::new(&self.rows[self.selected])?));
+            }
+            Char('s' | 'a') | F(9) | F(10) if self.selected().is_none() => {
                 self.notice = tr(
                     "Press F4 then Enter to create a workspace.",
                     "先点 F4 新建，再确认创建第一个副本。",
@@ -508,12 +582,23 @@ impl<'a> App<'a> {
         if self.too_small {
             return None;
         }
+        if self.language.open() {
+            return self
+                .language
+                .mouse(self.controls.hit(event)?)
+                .map(input::key_event);
+        }
         if matches!(
             event.kind,
             event::MouseEventKind::ScrollUp | event::MouseEventKind::ScrollDown
         ) && !matches!(
             self.mode,
-            Mode::Browse | Mode::History { .. } | Mode::Agents { .. } | Mode::Relay { .. }
+            Mode::Browse
+                | Mode::History { .. }
+                | Mode::Agents { .. }
+                | Mode::Chats { .. }
+                | Mode::Smart(_)
+                | Mode::Relay { .. }
         ) {
             return None;
         }
@@ -527,6 +612,7 @@ impl<'a> App<'a> {
                 }
                 Mode::History { entries, index } if i < entries.len() => *index = i,
                 Mode::Agents { paths, index } if i <= paths.len() => *index = i,
+                Mode::Chats { chats, index, .. } if i <= chats.len() => *index = i,
                 _ => (),
             },
             Target::Logs(logs) if matches!(self.mode, Mode::Browse) => {
@@ -538,11 +624,26 @@ impl<'a> App<'a> {
         None
     }
 
-    fn interact(&mut self, terminal: &mut ratatui::DefaultTerminal) -> Result<()> {
+    fn interact(
+        &mut self,
+        terminal: &mut ratatui::DefaultTerminal,
+        mut projects: Option<&mut projects::Projects>,
+    ) -> Result<()> {
         loop {
             self.advance()?;
+            if let Some(history) = projects.as_deref_mut() {
+                let selected = self.selected().map_or("", |row| row.name.as_str());
+                if history.remember(self.root, selected).is_err() {
+                    self.notice = tr(
+                        "Cannot save project history. Check settings folder access.",
+                        "无法保存项目记录，请检查设置目录的写入权限。",
+                    )
+                    .into();
+                }
+            }
             terminal.draw(|frame| view::draw(frame, self))?;
-            if self.busy() && !event::poll(Duration::from_millis(60))? {
+            let pending = matches!(&self.mode, Mode::Smart(panel) if panel.waiting());
+            if (self.busy() || pending) && !event::poll(Duration::from_millis(60))? {
                 continue;
             }
             let event = match event::read()? {
@@ -562,15 +663,18 @@ impl<'a> App<'a> {
                     }
                     _ => (),
                 },
-                Event::Paste(text) if !self.too_small => match &mut self.mode {
-                    Mode::Save(value) => actions::append(value, &text, 48),
-                    Mode::Compose { text: value, .. } => actions::append(value, &text, 512),
-                    Mode::Custom(value) => actions::append(value, &text, 4096),
-                    Mode::Name { input, .. } | Mode::Restore { input, .. } => {
-                        actions::append_id(input, &text)
+                Event::Paste(text) if !self.too_small && !self.language.open() => {
+                    match &mut self.mode {
+                        Mode::Save(value) => actions::append(value, &text, 48),
+                        Mode::Compose { text: value, .. } => actions::append(value, &text, 512),
+                        Mode::Custom(value) => actions::append(value, &text, 4096),
+                        Mode::Smart(panel) => panel.paste(&text),
+                        Mode::Name { input, .. } | Mode::Restore { input, .. } => {
+                            actions::append_id(input, &text)
+                        }
+                        _ => (),
                     }
-                    _ => (),
-                },
+                }
                 _ => (),
             }
         }
@@ -606,14 +710,14 @@ fn session<T>(run: impl FnOnce(&mut ratatui::DefaultTerminal) -> Result<T>) -> R
 }
 
 pub fn run(root: &Path, sample: bool, cmd: &[&str], policy: Policy) -> Result<()> {
-    project(root, sample, cmd, false, &mut policy.into()).map(|_| ())
+    project(root, sample, cmd, None, &mut policy.into()).map(|_| ())
 }
 
 fn project(
     root: &Path,
     sample: bool,
     cmd: &[&str],
-    from_home: bool,
+    history: Option<&mut projects::Projects>,
     access: &mut Access,
 ) -> Result<bool> {
     let example;
@@ -631,9 +735,14 @@ fn project(
         (root, cmd)
     };
     let mut app = App::new(root, sample, cmd, *access)?;
-    app.from_home = from_home;
+    app.from_home = history.is_some();
+    // Only home opens a previous project. Never persist a demo, command or grant.
+    let mut history = history.filter(|_| !sample);
+    if let Some(projects) = history.as_deref() {
+        app.resume(projects);
+    }
     loop {
-        let result = session(|terminal| app.interact(terminal));
+        let result = session(|terminal| app.interact(terminal, history.as_deref_mut()));
         *access = app.access;
         result?;
         let Some(assistant) = app.launch.take() else {

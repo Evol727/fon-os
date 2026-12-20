@@ -49,19 +49,22 @@ fn status(row: &Attempt) -> Span<'static> {
 pub(super) fn language_hint() -> Line<'static> {
     Line::from(vec![
         "F2 ".fg(MINT).bold(),
-        tr("简体中文", "English").fg(INK),
+        crate::settings::current_language().name.fg(INK),
+        " ▾".fg(MINT),
     ])
     .right_aligned()
 }
 
-fn header(f: &mut Frame, app: &mut App, area: Rect) {
+fn header(f: &mut Frame, app: &App, area: Rect) -> Rect {
     fill(f, area, PANEL);
     let name = if app.sample {
         tr("shipping-rs", "包邮规则").to_owned()
     } else {
         safe(&app.root.file_name().unwrap_or_default().to_string_lossy())
     };
-    let [title, language] = Layout::horizontal([Min(1), Length(13)]).areas(area);
+    let button = language_hint();
+    let [title, language] =
+        Layout::horizontal([Min(1), Length(button.width() as u16 + 2)]).areas(area);
     let compact = area.width < 74;
     let [l, r] = if compact {
         [title, area]
@@ -122,11 +125,8 @@ fn header(f: &mut Frame, app: &mut App, area: Rect) {
         if compact { 2 } else { 1 },
         Line::from(counts).right_aligned(),
     );
-    at(f, language.inner(Margin::new(1, 0)), 1, language_hint());
-    app.controls.add(
-        Rect::new(language.x, language.y + 1, language.width, 1),
-        Target::Key(KeyCode::F(2)),
-    );
+    at(f, language.inner(Margin::new(1, 0)), 1, button);
+    Rect::new(language.x, language.y + 1, language.width, 1)
 }
 
 fn sidebar(f: &mut Frame, app: &mut App, area: Rect) {
@@ -272,7 +272,7 @@ fn sidebar(f: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
-fn changes(patch: &[u8]) -> (usize, usize) {
+pub(super) fn changes(patch: &[u8]) -> (usize, usize) {
     let (mut add, mut del) = (0, 0);
     let mut hunk = false;
     for line in patch.split(|&b| b == b'\n') {
@@ -677,7 +677,8 @@ fn dialog(f: &mut Frame, app: &mut App, area: Rect) {
     let dock = if area.width >= 91 && area.height >= 22 {
         Rect::new(29, 4, area.width - 29, area.height - 6)
     } else {
-        Rect::new(0, 1, area.width, area.height - 2)
+        // Keep the language button above the modal, even in a text editor.
+        Rect::new(0, 2, area.width, area.height - 2)
     };
     let w = dock.width.min(78) - 2;
     let h = dock.height.min(17);
@@ -701,7 +702,7 @@ fn dialog(f: &mut Frame, app: &mut App, area: Rect) {
         }
     };
     let footer: &[(KeyCode, &str)] = match &app.mode {
-        Mode::Browse => return,
+        Mode::Browse | Mode::Smart(_) => return,
         Mode::Test => {
             title = tr("Run Rust tests?", "运行 Rust 测试？");
             lines.push(title_line("cargo test".to_string()));
@@ -718,19 +719,20 @@ fn dialog(f: &mut Frame, app: &mut App, area: Rect) {
         Mode::Help => {
             title = tr("Keyboard", "快捷键");
             let text = tr(
-                "↑ ↓   Select       Tab    Diff / log\n← →   Scroll       PgUp / PgDn   Page\nF4/N  New          F      Fork\nF5/S  Save         F6/L   Load a copy\nF7/A  Assistant    R      Refresh\nF8/T  Run checks   Enter  Apply\nF2    Language / 语言   F3  Enable sandbox\nEsc   Back         Q      Quit",
-                "↑ ↓   切换方案     Tab    改动 / 检查结果\n← →   滚动一行     PgUp / PgDn   翻页\nF4/N  新建副本     F      从选中项分叉\nF5/S  存档         F6/L   读档到新副本\nF7/A  编程助手     R      刷新文件\nF8/T  重新检查     回车   写回\nF2    切换语言     F3     开启沙箱\nEsc   返回         Q      退出",
+                "↑ ↓   Select       Tab    Diff / log\n← →   Scroll       PgUp / PgDn   Page\nF4/N  New          F      Fork\nF5/S  Save         F6/L   Timeline · Tab before AI\nF7/A  Assistant    R      Refresh\nF8/T  Run checks   Enter  Review before applying\nF2    Language     F3     Lock offline until exit\nEsc   Back         Q      Quit",
+                "↑ ↓   切换方案     Tab    改动 / 检查结果\n← →   滚动一行     PgUp / PgDn   翻页\nF4/N  新建副本     F      从选中项分叉\nF5/S  存档         F6/L   时间线 · Tab 找 AI 动手前\nF7/A  编程助手     R      刷新文件\nF8/T  重新检查     回车   查看写回提示\nF2    选择语言     F3     锁定本次离线\nEsc   返回         Q      退出",
             );
             lines.extend(text.lines().map(Line::from));
-            lines.push(Line::from(tr(
-                "F9    Inbox and shared memory",
-                "F9    协作消息与共享记忆",
-            )));
-            if app.sample {
-                lines.push(Line::from(tr(
-                    "V     Demo summary / original",
-                    "V     切换演示说明和原文",
-                )));
+            lines.push(Line::from(if app.sample {
+                tr(
+                    "F9    Team         V      Demo summary / original",
+                    "F9    协作消息     V      切换演示说明和原文",
+                )
+            } else {
+                tr("F9    Inbox and shared memory", "F9    协作消息与共享记忆")
+            }));
+            if matches!(app.access.commands, super::Policy::Sandbox(_)) {
+                lines.push(Line::from(tr("F10   Smart Sandbox", "F10   智能沙箱")));
             }
             &[(Esc, tr("Esc Back", "Esc 返回"))]
         }
@@ -759,12 +761,17 @@ fn dialog(f: &mut Frame, app: &mut App, area: Rect) {
         Mode::Name { input, .. } | Mode::Restore { input, .. } => {
             title = match &app.mode {
                 Mode::Restore { entry, .. } => {
-                    lines.push(title_line(entry.name.clone()));
+                    lines.push(title_line(format!("{}  ·  {}", entry.when(), entry.source)));
+                    lines.push(Line::from(entry.description()).fg(BLUE));
                     lines.push(Line::from(tr(
                         "Your existing workspaces will stay intact.",
                         "当前进度会保留，读档只创建新副本。",
                     )));
-                    tr("Load save", "读档")
+                    if entry.before_edit() {
+                        tr("Return to before AI edits", "回到 AI 动手前")
+                    } else {
+                        tr("Load save", "读档")
+                    }
                 }
                 Mode::Name { fork: true, .. } => tr("Fork selected workspace", "从当前副本分叉"),
                 _ => tr("New workspace", "新建工作区"),
@@ -911,34 +918,63 @@ fn dialog(f: &mut Frame, app: &mut App, area: Rect) {
             ]
         }
         Mode::History { entries, index } => {
-            title = tr("Save history", "存档记录");
-            let slots = body.height.saturating_sub(5).max(1) as usize;
+            title = tr("Timeline · Newest first", "存档时间线 · 最新在前");
+            let jump = entries.iter().any(|save| save.before_for(Some(name)));
+            lines.push(
+                Line::from(tr(
+                    "   Local time         Copy    Reason",
+                    "   本机时间           副本    存档原因",
+                ))
+                .fg(BLUE),
+            );
+            let slots = body.height.saturating_sub(7).max(1) as usize;
             let start = (*index + 1).saturating_sub(slots);
             for (i, row) in entries.iter().enumerate().skip(start).take(slots) {
                 app.controls.add(
                     Rect::new(body.x, body.y + lines.len() as u16, body.width, 1),
                     Target::Row(i),
                 );
-                let item = format!("{}   ·   {}   ·   {}", row.age(), row.source, row.name);
+                let item = format!(
+                    "{}   {:5}   {}",
+                    row.when(),
+                    clip(&row.source, 5),
+                    row.description()
+                );
                 lines.push(choice(clip(&item, body.width as usize - 4), *index == i));
             }
             let row = &entries[*index];
-            lines.push(Line::from(""));
             lines.push(
                 Line::from(format!(
                     "  {}/{}   #{}   ·   {}",
                     index + 1,
                     entries.len(),
                     row.id,
-                    &row.base[..8]
+                    row.age()
                 ))
                 .fg(DIM),
             );
-            lines.push(Line::from(row.name.clone()).fg(MINT));
-            &[
-                (Enter, tr("Enter Restore a copy", "回车 读档到新副本")),
-                (Esc, tr("Esc Back", "Esc 返回")),
-            ]
+            lines.push(
+                Line::from(format!(
+                    "{} → {} {}",
+                    row.source,
+                    tr("new copy", "新副本"),
+                    app.next_name()
+                ))
+                .fg(BLUE),
+            );
+            lines.push(Line::from(row.description()).fg(MINT));
+            if jump {
+                &[
+                    (Enter, tr("Enter New copy", "回车 新副本")),
+                    (Tab, tr("Tab Before AI", "Tab 回到 AI 动手前")),
+                    (Esc, tr("Esc Back", "Esc 返回")),
+                ]
+            } else {
+                &[
+                    (Enter, tr("Enter Restore a copy", "回车 读档到新副本")),
+                    (Esc, tr("Esc Back", "Esc 返回")),
+                ]
+            }
         }
         Mode::Agents { paths, index } => {
             title = tr("Coding assistants", "编程助手");
@@ -949,14 +985,16 @@ fn dialog(f: &mut Frame, app: &mut App, area: Rect) {
                 );
             }
             for (i, (label, program)) in agent::TOOLS.iter().enumerate() {
-                let available =
-                    if paths[i].is_some() && app.access.offer_codex && *program == "codex" {
-                        tr("Online · confirm each time", "联网 · 每次启动前确认")
-                    } else if paths[i].is_some() {
-                        tr("Installed", "已安装")
-                    } else {
-                        tr("Not found", "未找到")
-                    };
+                let available = if paths[i].is_some()
+                    && app.access.can_request_network
+                    && *program == "codex"
+                {
+                    tr("Choose chat · ask each time", "选择对话 · 逐次确认联网")
+                } else if paths[i].is_some() {
+                    tr("Installed", "已安装")
+                } else {
+                    tr("Not found", "未找到")
+                };
                 lines.push(choice(format!("{label:16} {available}"), *index == i));
             }
             lines.push(choice(
@@ -966,7 +1004,7 @@ fn dialog(f: &mut Frame, app: &mut App, area: Rect) {
             lines.push(Line::from(""));
             lines.push(
                 Line::from(match app.access.commands {
-                    _ if app.access.offer_codex => tr(
+                    _ if app.access.can_request_network => tr(
                         "Only Codex can go online. Other tools stay offline.",
                         "仅 Codex 可单独授权联网，其他程序仍离线运行。",
                     ),
@@ -986,6 +1024,80 @@ fn dialog(f: &mut Frame, app: &mut App, area: Rect) {
                 (Esc, tr("Esc Cancel", "Esc 取消")),
             ]
         }
+        Mode::Chats { chats, index, .. } => {
+            title = tr("Codex · Choose a chat", "Codex · 选择对话");
+            let width = body.width as usize;
+            lines.push(title_line(clip(
+                &format!("{}  {name}", tr("Working copy", "工作副本")),
+                width,
+            )));
+            lines.push(
+                Line::from(if chats.is_empty() {
+                    tr(
+                        "No local chat found for this project or copy.",
+                        "未找到这个项目或副本的本地对话。",
+                    )
+                } else {
+                    tr(
+                        "Copy chats first, then project chats.",
+                        "优先显示本副本对话，其次是原项目对话。",
+                    )
+                })
+                .fg(DIM),
+            );
+            let slots = body.height.saturating_sub(7).max(2) as usize;
+            let start = (*index + 1).saturating_sub(slots);
+            for i in (start..=chats.len()).take(slots) {
+                let text = if let Some(chat) = chats.get(i) {
+                    format!("{}  {}  {}", chat.label(), chat.when(), chat.name())
+                } else {
+                    tr("New chat", "新建空白对话").to_owned()
+                };
+                app.controls.add(
+                    Rect::new(body.x, body.y + lines.len() as u16, body.width, 1),
+                    Target::Row(i),
+                );
+                lines.push(choice(clip(&text, width - 4), *index == i));
+            }
+            lines.push(Line::default());
+            if let Some(chat) = chats.get(*index) {
+                lines.push(
+                    Line::from(format!(
+                        "{}   #{}",
+                        clip(chat.name(), width - 14),
+                        chat.short_id()
+                    ))
+                    .fg(BLUE),
+                );
+                lines.push(
+                    Line::from(match chat.origin {
+                        crate::codex::Origin::Project => tr(
+                            "Fork into this copy. The original chat stays intact.",
+                            "带着历史在副本里继续，原项目的对话保持不变。",
+                        ),
+                        crate::codex::Origin::Copy => tr(
+                            "Continue this copy's chat where you left off.",
+                            "继续本副本上次的对话，沿用已有上下文。",
+                        ),
+                    })
+                    .fg(MINT),
+                );
+            } else {
+                lines.push(
+                    Line::from(tr(
+                        "Start without any past chat.",
+                        "从空白对话开始，不携带旧对话。",
+                    ))
+                    .fg(BLUE),
+                );
+            }
+            &[
+                (Enter, tr("Enter Review", "回车 核对")),
+                (Char('n'), tr("N New", "N 新对话")),
+                (Char('r'), tr("R Refresh", "R 刷新")),
+                (Esc, tr("Esc Back", "Esc 返回")),
+            ]
+        }
         Mode::Custom(input) => {
             title = tr("Custom program", "自定义程序");
             lines.push(Line::from(tr(
@@ -1001,28 +1113,35 @@ fn dialog(f: &mut Frame, app: &mut App, area: Rect) {
                 (Esc, tr("Esc Cancel", "Esc 取消")),
             ]
         }
-        Mode::Start(super::Assistant::OnlineCodex(path)) => {
+        Mode::Start(super::Assistant::OnlineCodex(path, chat)) => {
             title = tr("Allow Codex online once?", "本次允许 Codex 联网？");
             lines.push(title_line(format!(
                 "{}  {name}",
                 tr("Auto-save first · Copy", "先自动存档 · 使用副本")
             )));
+            if let Some(chat) = chat {
+                let label = format!("{}  {}  #{}  ", chat.label(), chat.when(), chat.short_id());
+                let room = (body.width as usize).saturating_sub(Line::from(label.as_str()).width());
+                lines.push(Line::from(format!("{label}{}", clip(chat.name(), room))).fg(BLUE));
+            } else {
+                lines.push(Line::from(tr("New chat", "新建空白对话")).fg(BLUE));
+            }
             for label in [
                 tr(
                     "Codex runs outside Fon and can read local files.",
                     "Codex 在 Fon 沙箱外运行，可读取本机文件。",
                 ),
                 tr(
-                    "Code, inbox and shared memory may go to the cloud.",
-                    "项目、收到的结论和共享记忆可能发送到云端。",
+                    "Code, chat, inbox and memory may go to the cloud.",
+                    "代码、对话历史、消息和共享记忆可能发送到云端。",
                 ),
                 tr(
                     "No Fon file filters or timeout for Codex.",
                     "Fon 的敏感文件保护和超时限制不适用于它。",
                 ),
                 tr(
-                    "Codex controls writes and approval prompts.",
-                    "写入及授权由 Codex 管理。退出后回到这里。",
+                    "Request offline shell. Codex manages approvals.",
+                    "已请求命令离线，实际权限和授权由 Codex 管理。",
                 ),
             ] {
                 lines.push(Line::from(label).fg(GOLD));
@@ -1035,10 +1154,7 @@ fn dialog(f: &mut Frame, app: &mut App, area: Rect) {
         }
         Mode::Start(super::Assistant::Standard(path)) => {
             title = tr("Start this assistant?", "启动编程助手？");
-            lines.push(title_line(format!(
-                "{}   {name}",
-                tr("Workspace", "工作区")
-            )));
+            lines.push(title_line(format!("{}   {name}", tr("Workspace", "副本"))));
             lines.push(
                 Line::from(tr(
                     "Save first. You can load a new copy with F6.",
@@ -1168,9 +1284,17 @@ pub(super) fn draw(f: &mut Frame, app: &mut App) {
         );
         return;
     }
+    if app.language.open() {
+        app.language.draw(f, &mut app.controls);
+        return;
+    }
+    if let Mode::Smart(panel) = &mut app.mode {
+        panel.draw(f, &mut app.controls, app.access);
+        return;
+    }
     let [top, topic, panes, info, keys] =
         Layout::vertical([Length(3), Length(2), Min(7), Length(1), Length(2)]).areas(area);
-    header(f, app, top);
+    let language_button = header(f, app, top);
     let subject = if app.sample && app.access.commands == super::Policy::Host {
         tr(
             "Free shipping from 50.00, including exactly 50.00",
@@ -1207,8 +1331,8 @@ pub(super) fn draw(f: &mut Frame, app: &mut App) {
             )
         } else if summary.is_some() {
             tr(
-                "V  Original code / log    Tab  Changes / results",
-                "V 查看原文    Tab 切换改动说明和检查结果",
+                "V  Raw   Tab  Results   F6  Restore the pre-edit copy",
+                "V 查看原文    Tab 检查结果    F6 体验回到修改前",
             )
         } else if app.sample && matches!(app.access.commands, super::Policy::Sandbox(_)) {
             tr(
@@ -1281,12 +1405,16 @@ pub(super) fn draw(f: &mut Frame, app: &mut App) {
             ),
         );
     }
+    if matches!(app.access.commands, super::Policy::Sandbox(_)) {
+        more.insert(4, (F(10), tr("F10 Smart", "F10 智能沙箱")));
+    }
     if app.from_home {
         more.push((Char('q'), tr("Q Quit", "Q 退出")));
     }
-    if app.access.commands == super::Policy::Host || app.access.offer_codex {
+    if app.access.commands == super::Policy::Host || app.access.can_request_network {
         more.push((F(3), tr("F3 Offline", "F3 仅离线")));
     }
     app.controls.buttons(f, secondary, &more);
     dialog(f, app, area);
+    app.controls.add(language_button, Target::Key(F(2)));
 }

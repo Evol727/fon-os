@@ -114,6 +114,8 @@ fn above_limit() { assert!(free_shipping(5001)); }
         .text
         .parse::<u32>()?;
     let path = b.work().join(file);
+    // Let people try restoring the untouched code without an assistant account.
+    crate::save::Save::before_demo(&root, "B")?;
     // Only the parsed number enters the example. Message text stays data.
     fs::write(
         &path,
