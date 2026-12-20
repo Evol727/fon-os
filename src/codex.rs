@@ -91,17 +91,38 @@ fn normalized(path: &Path) -> PathBuf {
     path.to_owned()
 }
 
+// Windows can expand short names or change the spelling of a path when
+// canonicalizing it. Codex may have recorded the original absolute path.
+struct KnownDir {
+    canonical: PathBuf,
+    original: Option<PathBuf>,
+}
+
+impl KnownDir {
+    fn new(path: &Path) -> Option<Self> {
+        Some(Self {
+            canonical: normalized(&path.canonicalize().ok()?),
+            original: (cfg!(windows) && path.is_absolute()).then(|| normalized(path)),
+        })
+    }
+
+    fn matches(&self, recorded: &Path) -> bool {
+        let path = normalized(recorded);
+        path == self.canonical || self.original.as_ref() == Some(&path)
+    }
+}
+
 struct Scope {
-    project: PathBuf,
-    work: PathBuf,
+    project: KnownDir,
+    work: KnownDir,
     copy_stamp: SystemTime,
 }
 
 impl Scope {
     fn new(root: &Path, task: &Task) -> Option<Self> {
         Some(Self {
-            project: normalized(&root.canonicalize().ok()?),
-            work: normalized(&task.work().canonicalize().ok()?),
+            project: KnownDir::new(root)?,
+            work: KnownDir::new(&task.work())?,
             copy_stamp: task.created().ok()?,
         })
     }
@@ -133,11 +154,10 @@ impl Scope {
         {
             return None;
         }
-        let cwd = normalized(&m.cwd);
-        let origin = if cwd == self.work {
+        let origin = if self.work.matches(&m.cwd) {
             if m.runtime_workspace_roots
                 .as_ref()
-                .is_some_and(|roots| roots.iter().any(|path| normalized(path) != self.work))
+                .is_some_and(|roots| roots.iter().any(|path| !self.work.matches(path)))
             {
                 return None;
             }
@@ -150,7 +170,7 @@ impl Scope {
                 return None;
             }
             Origin::Copy
-        } else if cwd == self.project {
+        } else if self.project.matches(&m.cwd) {
             Origin::Project
         } else {
             return None;
@@ -387,6 +407,20 @@ impl Chat {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[cfg(windows)]
+    #[test]
+    fn chat_paths_match_only_known_windows_spellings() {
+        let root = crate::demo::create_temp_project("MixedCase").unwrap();
+        let supplied = root.with_file_name(root.file_name().unwrap().to_ascii_uppercase());
+        if supplied.is_dir() {
+            let dir = KnownDir::new(&supplied).unwrap();
+            assert!(dir.matches(&supplied));
+            assert!(dir.matches(&root.canonicalize().unwrap()));
+            assert!(!dir.matches(&supplied.join("other")));
+        }
+        fs::remove_dir(root).unwrap();
+    }
 
     #[test]
     fn only_matching_user_chats_can_be_forked_or_resumed() {
