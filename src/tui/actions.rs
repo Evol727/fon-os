@@ -88,21 +88,21 @@ pub(super) fn launch(
         save.id,
         path.display()
     );
-    if let Assistant::OnlineCodex(_, chat) = &assistant {
-        #[cfg(windows)]
+    #[cfg(windows)]
+    if matches!(assistant, Assistant::OnlineCodex(..)) {
         agent::desktop_codex(&mut cmd);
-        if let Some(chat) = chat {
-            if chat.origin == codex::Origin::Project {
-                println!(
-                    "{}",
-                    tr(
-                        "Bringing the selected chat into this copy…",
-                        "正在把所选对话接入当前副本…"
-                    )
-                );
-            }
-            chat.configure(root, &task, &mut cmd)?;
+    }
+    if let Assistant::OnlineCodex(_, Some(chat)) = &assistant {
+        if chat.origin == codex::Origin::Project {
+            println!(
+                "{}",
+                tr(
+                    "Bringing the selected chat into this copy…",
+                    "正在把所选对话接入当前副本…"
+                )
+            );
         }
+        chat.configure(root, &task, &mut cmd)?;
     }
     let status = crate::execution::status(policy, &task, cmd, crate::execution::Purpose::Task)?;
     if matches!(status, crate::execution::Outcome::TimedOut(_)) {
