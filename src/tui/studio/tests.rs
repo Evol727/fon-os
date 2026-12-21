@@ -1,0 +1,178 @@
+use super::super::{Policy, demo};
+use super::*;
+use crossterm::event::KeyCode::*;
+use ratatui::{Terminal, backend::TestBackend};
+use std::fs;
+
+fn render(desk: &mut Desk, w: u16, h: u16) -> String {
+    let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+    term.draw(|f| desk.draw(f)).unwrap();
+    format!("{}", term.backend())
+}
+
+fn studio() -> Access {
+    Access::studio(Policy::Host).unwrap()
+}
+
+#[test]
+fn responsive_task_view_resizes_and_keeps_the_draft() {
+    let root = demo::project().unwrap();
+    let mut history = Projects::default();
+    let mut d = Desk::new(&root, studio(), &history, false).unwrap();
+    let agent = Agent::Codex(root.join("codex"));
+    d.agent = agent.clone();
+    d.choices.insert(0, agent);
+    d.insert("中文 qdf Y\tQ");
+    d.key(Left, &mut history).unwrap();
+    d.insert("🚀");
+    assert_eq!(d.prompt, "中文 qdf Y🚀Q");
+    for (w, h) in [(60, 16), (97, 28), (208, 51), (60, 16)] {
+        let screen = render(&mut d, w, h);
+        assert!(
+            screen.contains("F7") && screen.contains("中文 qdf Y"),
+            "{screen}"
+        );
+        assert_eq!(screen.contains(tr("STATUS", "项目状态")), w >= 144);
+        assert_eq!(screen.contains(tr("PROJECT", "当前项目")), w >= 96);
+        let hit = d.controls.click(Target::Key(Enter));
+        assert_eq!(hit.row, h - 2);
+        assert!(d.controls.hit(hit) == Some(Target::Key(Enter)));
+    }
+    d.key(F(2), &mut history).unwrap();
+    d.insert("x");
+    d.key(Esc, &mut history).unwrap();
+    assert_eq!(d.prompt, "中文 qdf Y🚀Q");
+    d.key(Enter, &mut history).unwrap();
+    assert_eq!(d.page, Page::Consent);
+    d.key(Esc, &mut history).unwrap();
+    assert!(d.job.is_none());
+    d.insert(&"x".repeat(1200));
+    d.key(Enter, &mut history).unwrap();
+    render(&mut d, 60, 16);
+    assert!(!d.confirmed_visible);
+    d.key(Char('y'), &mut history).unwrap();
+    assert_eq!(d.page, Page::Consent);
+    d.key(F(3), &mut history).unwrap();
+    assert_eq!(d.page, Page::Write);
+    assert!(!d.access.can_request_network && d.agent == Agent::Inspect);
+    assert!(Save::list(&root).unwrap().is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn selection_ignores_old_bases_and_apply_requires_the_reviewed_bytes() {
+    let root = demo::project().unwrap();
+    let mut history = Projects::read(Some(root.join(".git/test-history")));
+    let a = Task::create(&root, "A", None).unwrap();
+    fs::write(a.work().join("mine"), "kept").unwrap();
+    git::output(git::command(&root).args([
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "--no-gpg-sign",
+        "--allow-empty",
+        "-qm",
+        "new base",
+    ]))
+    .unwrap();
+    history.remember(&root, "A").unwrap();
+    let b = Task::create(&root, "B", None).unwrap();
+    let mut d = Desk::new(&root, studio(), &history, false).unwrap();
+    assert_eq!(d.name, "B");
+    fs::write(b.work().join("edit"), "v1\n").unwrap();
+    d.refresh().unwrap();
+    d.change_page(Page::Results);
+    d.key(Enter, &mut history).unwrap();
+    d.key(Char('y'), &mut history).unwrap();
+    assert!(!root.join("edit").exists());
+    render(&mut d, 120, 30);
+    fs::write(b.work().join("edit"), "v2\n").unwrap();
+    assert!(d.key(Char('y'), &mut history).is_err());
+    assert!(!root.join("edit").exists());
+    d.refresh().unwrap();
+    d.key(Enter, &mut history).unwrap();
+    render(&mut d, 120, 30);
+    d.key(Char('y'), &mut history).unwrap();
+    assert_eq!(fs::read_to_string(root.join("edit")).unwrap().trim(), "v2");
+    assert_eq!(fs::read_to_string(a.work().join("mine")).unwrap(), "kept");
+    assert_eq!(d.page, Page::Applied);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn discard_restores_preexisting_changes_in_a_new_copy() {
+    let root = demo::project().unwrap();
+    let mut history = Projects::read(Some(root.join(".git/test-history")));
+    let mut d = Desk::new(&root, studio(), &history, false).unwrap();
+    let first = d.current().unwrap();
+    fs::write(first.work().join("mine"), "before\n").unwrap();
+    d.save = Some(Save::before_agent(&root, &d.name, "codex").unwrap());
+    fs::write(first.work().join("mine"), "after\n").unwrap();
+    d.refresh().unwrap();
+    d.change_page(Page::Results);
+    d.key(Char('d'), &mut history).unwrap();
+    render(&mut d, 60, 16);
+    d.key(Char('y'), &mut history).unwrap();
+    assert_eq!(d.name, "B");
+    assert_eq!(
+        fs::read_to_string(d.current().unwrap().work().join("mine"))
+            .unwrap()
+            .trim(),
+        "before"
+    );
+    assert_eq!(
+        fs::read_to_string(first.work().join("mine"))
+            .unwrap()
+            .trim(),
+        "after"
+    );
+    assert!(!root.join("mine").exists());
+    assert_eq!(history.items[0].selected, "B");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn failed_save_never_starts_the_agent() {
+    let root = demo::project().unwrap();
+    let mut history = Projects::default();
+    let mut d = Desk::new(&root, studio(), &history, true).unwrap();
+    fs::write(root.join(".fon/saves"), "occupied").unwrap();
+    assert!(d.key(Enter, &mut history).is_err());
+    assert!(d.job.is_none() && d.current().unwrap().patch(None).unwrap().is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "requires AppContainer or Linux bubblewrap"]
+fn sandbox_guided_demo_refine_and_restore_only_one_turn() {
+    let root = demo::project().unwrap();
+    let mut history = Projects::default();
+    let mut desk = Desk::new(&root, studio(), &history, true).unwrap();
+    for turn in 1..=2 {
+        if turn > 1 {
+            desk.key(Char('c'), &mut history).unwrap();
+        }
+        desk.key(Enter, &mut history).unwrap();
+        assert_eq!(desk.page, Page::Running);
+        let deadline = std::time::Instant::now() + Duration::from_secs(45);
+        while desk.job.is_some() {
+            assert!(std::time::Instant::now() < deadline);
+            desk.poll();
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(desk.page, Page::Results);
+        let result = desk.outcome.as_ref().expect("demo outcome");
+        assert!(result.passed, "{}", result.log);
+        assert_eq!(Save::list(&root).unwrap().len(), turn);
+        assert_eq!(desk.can_refine(), turn == 1);
+        assert!(git::clean_head(&root).is_ok());
+    }
+    desk.key(Char('d'), &mut history).unwrap();
+    render(&mut desk, 120, 30);
+    desk.key(Char('y'), &mut history).unwrap();
+    let text = fs::read_to_string(desk.current().unwrap().work().join("src/lib.rs")).unwrap();
+    assert!(text.contains("cents >= threshold") && !text.contains("empty_order"));
+    fs::remove_dir_all(root).unwrap();
+}

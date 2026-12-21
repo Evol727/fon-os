@@ -6,6 +6,7 @@ mod input;
 mod language;
 mod projects;
 mod smart;
+mod studio;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -31,6 +32,7 @@ use std::{
 /// An offline requirement from flags, the environment, or F3 always wins.
 #[derive(Clone, Copy)]
 pub struct Access {
+    guided: bool,
     commands: Policy,
     can_request_network: bool,
 }
@@ -38,6 +40,7 @@ pub struct Access {
 impl From<Policy> for Access {
     fn from(commands: Policy) -> Self {
         Self {
+            guided: false,
             commands,
             can_request_network: false,
         }
@@ -49,6 +52,7 @@ impl Access {
         let can_request_network = commands == Policy::Host;
         commands.enable()?;
         Ok(Self {
+            guided: true,
             commands,
             can_request_network,
         })
@@ -720,6 +724,17 @@ fn project(
     history: Option<&mut projects::Projects>,
     access: &mut Access,
 ) -> Result<bool> {
+    workspace_view(root, sample, cmd, history, access, false)
+}
+
+fn workspace_view(
+    root: &Path,
+    sample: bool,
+    cmd: &[&str],
+    history: Option<&mut projects::Projects>,
+    access: &mut Access,
+    agents: bool,
+) -> Result<bool> {
     let example;
     let (root, cmd) = if sample {
         println!(
@@ -740,6 +755,9 @@ fn project(
     let mut history = history.filter(|_| !sample);
     if let Some(projects) = history.as_deref() {
         app.resume(projects);
+    }
+    if agents && app.selected().is_some() {
+        app.choose_agent();
     }
     loop {
         let result = session(|terminal| app.interact(terminal, history.as_deref_mut()));

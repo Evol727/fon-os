@@ -15,6 +15,7 @@ use ratatui::{
     layout::{Margin, Rect},
     style::Stylize,
     text::Line,
+    widgets::{Paragraph, Wrap},
 };
 use std::{
     env, fs,
@@ -34,9 +35,16 @@ const ACTIONS: [Item; 3] = [Item::Browse, Item::Paste, Item::Demo];
 enum Page {
     Start,
     Health,
-    Folders { dir: PathBuf, items: Vec<PathBuf> },
+    Folders {
+        dir: PathBuf,
+        items: Vec<PathBuf>,
+        project: Option<PathBuf>,
+    },
     Input(String),
-    Locate { value: String, index: usize },
+    Locate {
+        value: String,
+        index: usize,
+    },
 }
 enum Choice {
     Open(PathBuf),
@@ -44,7 +52,19 @@ enum Choice {
     Exit,
 }
 
+struct OpenError {
+    path: PathBuf,
+    message: String,
+}
+
+fn containing_project(dir: &Path) -> Option<PathBuf> {
+    dir.ancestors()
+        .find(|folder| folder.join(".git").exists())
+        .map(Path::to_owned)
+}
+
 struct Home {
+    failed: Option<OpenError>,
     controls: Controls,
     language: Picker,
     cwd: PathBuf,
@@ -57,6 +77,49 @@ struct Home {
 }
 
 impl Home {
+    fn browse_start(&self) -> PathBuf {
+        // A desktop shortcut usually starts in the package directory.
+        if self.access.guided
+            && !self.cwd.join(".git").exists()
+            && env::current_exe().is_ok_and(|exe| exe.parent() == Some(&self.cwd))
+        {
+            if let Some(parent) = self
+                .projects
+                .items
+                .iter()
+                .filter_map(|p| p.path.parent())
+                .find(|p| p.is_dir())
+            {
+                return parent.to_owned();
+            }
+            if let Some(home) = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+                .map(PathBuf::from)
+                .filter(|p| p.is_dir())
+            {
+                return home;
+            }
+        }
+        self.cwd.clone()
+    }
+
+    fn handle_open(&mut self, path: PathBuf, result: Result<bool>) -> bool {
+        match result {
+            Ok(false) => return true,
+            Ok(true) => {
+                self.start();
+                self.notice.clear();
+            }
+            Err(e) => {
+                // Keep the picker, cursor and any path draft intact for retry.
+                self.failed = Some(OpenError {
+                    path,
+                    message: e.to_string(),
+                });
+            }
+        }
+        false
+    }
+
     fn menu(&self) -> Vec<Item> {
         let mut menu = Vec::new();
         if !self.projects.items.is_empty() {
@@ -94,7 +157,12 @@ impl Home {
                 .to_lowercase()
         });
         self.index = 0;
-        self.page = Page::Folders { dir, items };
+        let project = containing_project(&dir);
+        self.page = Page::Folders {
+            dir,
+            items,
+            project,
+        };
         Ok(())
     }
 
@@ -104,6 +172,21 @@ impl Home {
             return Ok(None);
         }
         self.notice.clear();
+        if let Some(error) = self.failed.take() {
+            match input::shortcut(key) {
+                Enter => {
+                    if self.health.git.is_none() {
+                        self.health = Health::detect();
+                    }
+                    return Ok(Some(Choice::Open(error.path)));
+                }
+                Esc => (),
+                Char('p') => self.page = Page::Input(error.path.to_string_lossy().into_owned()),
+                Char('q') => return Ok(Some(Choice::Exit)),
+                _ => self.failed = Some(error),
+            }
+            return Ok(None);
+        }
         if let Page::Input(value) | Page::Locate { value, .. } = &mut self.page {
             match key {
                 Esc => self.start(),
@@ -135,11 +218,6 @@ impl Home {
                         .into());
                     }
                     self.browse(path)?;
-                    self.notice = tr(
-                        "No Git project here. Choose a project or press D for a demo.",
-                        "这里没有 Git 项目。请选择带 Git 标记的目录，或按 D 体验。",
-                    )
-                    .into();
                 }
                 _ => (),
             }
@@ -170,96 +248,338 @@ impl Home {
                     .ok_or(tr("No home folder", "无法确定用户主目录。"))?;
                 self.browse(dir.into())?;
             }
-            _ => match &self.page {
-                Page::Start => {
-                    let menu = self.menu();
-                    let selected = menu[self.index];
-                    match (key, selected) {
-                        (Esc, _) => return Ok(Some(Choice::Exit)),
-                        (Delete, Item::Project(i)) => {
-                            self.projects.items.remove(i);
-                            self.index = self.index.min(menu.len() - 2);
-                            self.projects.write()?;
-                            self.notice = tr(
-                                "Forgot this path. Files are unchanged.",
-                                "已移除记录，项目文件保持原样。",
-                            )
-                            .into();
-                        }
-                        (Char('f'), Item::Project(i)) => {
-                            let p = &mut self.projects.items[i];
-                            p.favorite = !p.favorite;
-                            let favorite = p.favorite;
-                            let path = p.path.clone();
-                            let result = self.projects.write();
-                            self.index = self
-                                .menu()
-                                .iter()
-                                .position(|item| match item {
-                                    Item::Project(j) => self.projects.items[*j].path == path,
-                                    _ => false,
-                                })
-                                .unwrap_or(0);
-                            result?;
-                            self.notice = if favorite {
-                                tr("Added to favorites.", "已收藏。")
-                            } else {
-                                tr("Removed from favorites.", "已取消收藏。")
-                            }
-                            .into();
-                        }
-                        (Enter, Item::Browse) => self.browse(self.cwd.clone())?,
-                        (Enter, Item::Paste) => self.page = Page::Input(String::new()),
-                        (Enter, Item::Demo) => return Ok(Some(Choice::Demo)),
-                        (Enter, Item::Project(i)) => {
-                            let path = self.projects.items[i].path.clone();
-                            if !path.join(".git").exists() {
-                                self.page = Page::Locate {
-                                    value: String::new(),
-                                    index: i,
-                                };
+            _ => {
+                match &self.page {
+                    Page::Start => {
+                        let menu = self.menu();
+                        let selected = menu[self.index];
+                        match (key, selected) {
+                            (Esc, _) => return Ok(Some(Choice::Exit)),
+                            (Delete, Item::Project(i)) => {
+                                self.projects.items.remove(i);
+                                self.index = self.index.min(menu.len() - 2);
+                                self.projects.write()?;
                                 self.notice = tr(
-                                    "Project missing. Enter updates this path. Esc cancels.",
-                                    "找不到原项目。回车更新路径，按 Esc 取消。",
+                                    "Forgot this path. Files are unchanged.",
+                                    "已移除记录，项目文件保持原样。",
                                 )
                                 .into();
+                            }
+                            (Char('f'), Item::Project(i)) => {
+                                let p = &mut self.projects.items[i];
+                                p.favorite = !p.favorite;
+                                let favorite = p.favorite;
+                                let path = p.path.clone();
+                                let result = self.projects.write();
+                                self.index = self
+                                    .menu()
+                                    .iter()
+                                    .position(|item| match item {
+                                        Item::Project(j) => self.projects.items[*j].path == path,
+                                        _ => false,
+                                    })
+                                    .unwrap_or(0);
+                                result?;
+                                self.notice = if favorite {
+                                    tr("Added to favorites.", "已收藏。")
+                                } else {
+                                    tr("Removed from favorites.", "已取消收藏。")
+                                }
+                                .into();
+                            }
+                            (Enter, Item::Browse) => self.browse(self.browse_start())?,
+                            (Enter, Item::Paste) => self.page = Page::Input(String::new()),
+                            (Enter, Item::Demo) => return Ok(Some(Choice::Demo)),
+                            (Enter, Item::Project(i)) => {
+                                let path = self.projects.items[i].path.clone();
+                                if !path.join(".git").exists() {
+                                    self.page = Page::Locate {
+                                        value: String::new(),
+                                        index: i,
+                                    };
+                                    self.notice = tr(
+                                        "Project missing. Enter updates this path. Esc cancels.",
+                                        "找不到原项目。回车更新路径，按 Esc 取消。",
+                                    )
+                                    .into();
+                                } else {
+                                    return Ok(Some(Choice::Open(path)));
+                                }
+                            }
+                            _ => cycle(&mut self.index, menu.len(), key),
+                        }
+                    }
+                    Page::Folders {
+                        dir,
+                        items,
+                        project,
+                    } => match key {
+                        Esc => self.start(),
+                        Left | Backspace => {
+                            if let Some(parent) = dir.parent() {
+                                let from = dir.clone();
+                                self.browse(parent.to_path_buf())?;
+                                if let Page::Folders { items, .. } = &self.page {
+                                    self.index =
+                                        items.iter().position(|p| p == &from).map_or(0, |i| i + 1);
+                                }
                             } else {
+                                self.start()
+                            }
+                        }
+                        Enter | Right => {
+                            if self.index == 0 {
+                                if let Some(root) = project {
+                                    return Ok(Some(Choice::Open(root.clone())));
+                                }
+                                let path = dir.clone();
+                                self.browse(path)?;
+                                if matches!(self.page, Page::Folders { project: None, .. }) {
+                                    self.notice=tr("No Git project here. Select a Git folder or go up (←).","这里没有 Git 项目。请选带 Git 标记的目录，或按 ← 返回上级。").into();
+                                }
+                                return Ok(None);
+                            }
+                            let path = items[self.index - 1].clone();
+                            if key == Enter && path.join(".git").exists() {
                                 return Ok(Some(Choice::Open(path)));
                             }
+                            self.browse(path)?
                         }
-                        _ => cycle(&mut self.index, menu.len(), key),
-                    }
+                        _ => cycle(&mut self.index, items.len() + 1, key),
+                    },
+                    Page::Input(_) | Page::Locate { .. } | Page::Health => unreachable!(),
                 }
-                Page::Folders { dir, items } => match key {
-                    Esc => self.start(),
-                    Left | Backspace => {
-                        if let Some(parent) = dir.parent() {
-                            let from = dir.clone();
-                            self.browse(parent.to_path_buf())?;
-                            if let Page::Folders { items, .. } = &self.page {
-                                self.index =
-                                    items.iter().position(|p| p == &from).map_or(0, |i| i + 1);
-                            }
-                        } else {
-                            self.start()
-                        }
-                    }
-                    Enter | Right => {
-                        if self.index == 0 {
-                            return Ok(Some(Choice::Open(dir.clone())));
-                        }
-                        let path = items[self.index - 1].clone();
-                        if key == Enter && path.join(".git").exists() {
-                            return Ok(Some(Choice::Open(path)));
-                        }
-                        self.browse(path)?
-                    }
-                    _ => cycle(&mut self.index, items.len() + 1, key),
-                },
-                Page::Input(_) | Page::Locate { .. } | Page::Health => unreachable!(),
-            },
+            }
         }
         Ok(None)
+    }
+
+    fn hub(&mut self, f: &mut Frame, size: Rect) {
+        use KeyCode::*;
+        let (w, h) = (size.width, size.height);
+        let wide = w >= 96 && h >= 20;
+        let menu = self.menu();
+        let pad = if wide { 3 } else { 2 };
+        let top = Rect::new(0, 0, w, 3);
+        fill(f, top, PANEL);
+        let header = top.inner(Margin::new(pad, 0));
+        at(
+            f,
+            header,
+            1,
+            Line::from(vec![
+                " FON OS ".bg(MINT).fg(BG).bold(),
+                tr("   Studio", "   工作台").fg(INK).bold(),
+                format!("  v{}", env!("CARGO_PKG_VERSION")).fg(DIM),
+            ]),
+        );
+        let lang = super::view::language_hint();
+        self.controls.add(
+            Rect::new(
+                header.right() - lang.width() as u16,
+                1,
+                lang.width() as u16,
+                1,
+            ),
+            Target::Key(F(2)),
+        );
+        at(f, header, 1, lang);
+        let side = if wide { (w / 5 * 2).min(64) } else { w };
+        let panel = Rect::new(0, 3, side, h - 6);
+        if wide {
+            fill(f, panel, PANEL);
+        }
+        let col = panel.inner(Margin::new(pad, 0));
+        let lock = if self.access.can_request_network {
+            tr("F3  Offline only", "F3  仅离线")
+        } else {
+            tr("Offline only", "已锁定离线")
+        };
+        at(
+            f,
+            col,
+            0,
+            Line::from(lock)
+                .right_aligned()
+                .fg(if self.access.can_request_network {
+                    DIM
+                } else {
+                    GOLD
+                }),
+        );
+        self.controls.add(
+            Rect::new(
+                col.right() - Line::from(lock).width() as u16,
+                3,
+                Line::from(lock).width() as u16,
+                1,
+            ),
+            Target::Key(F(3)),
+        );
+        at(
+            f,
+            col,
+            0,
+            Line::from(tr("Projects", "我的项目")).fg(BLUE).bold(),
+        );
+        let gap = if h >= 36 {
+            3
+        } else if h >= 23 {
+            2
+        } else {
+            1
+        };
+        let slots = ((col.height - 2) / gap).max(1) as usize;
+        let start = (self.index + 1).saturating_sub(slots);
+        for (i, item) in menu.iter().enumerate().skip(start).take(slots) {
+            let (title, hint) = match item {
+                Item::Browse => (tr("＋ Open project", "＋ 打开项目").to_owned(), "›"),
+                Item::Paste => (tr("Paste path", "粘贴路径").to_owned(), "P"),
+                Item::Demo => (tr("Try offline demo", "体验离线任务").to_owned(), "D"),
+                Item::Project(n) => {
+                    let p = &self.projects.items[*n];
+                    let prefix = if *n == 0 {
+                        tr("Continue  ", "继续  ")
+                    } else {
+                        ""
+                    };
+                    let name = safe(&p.path.file_name().unwrap_or_default().to_string_lossy());
+                    (
+                        format!("{prefix}{name}"),
+                        if p.favorite { "★" } else { "☆" },
+                    )
+                }
+            };
+            let y = col.y + 2 + (i - start) as u16 * gap;
+            let rect = Rect::new(col.x, y, col.width, 1);
+            let active = i == self.index;
+            if active {
+                fill(f, rect, ACTIVE);
+            }
+            let color = if active { MINT } else { INK };
+            at(
+                f,
+                rect,
+                0,
+                Line::from(format!(
+                    "{} {}",
+                    if active { "▌" } else { " " },
+                    clip(&title, col.width as usize - 6)
+                ))
+                .fg(color)
+                .bold(),
+            );
+            at(
+                f,
+                rect,
+                0,
+                Line::from(format!("{hint} "))
+                    .right_aligned()
+                    .fg(if hint == "★" { GOLD } else { color }),
+            );
+            self.controls.add(rect, Target::Row(i));
+            if matches!(item, Item::Project(_)) {
+                self.controls
+                    .add(Rect::new(rect.right() - 3, y, 3, 1), Target::Favorite(i));
+            }
+        }
+        if wide {
+            let detail =
+                Rect::new(side, 3, w - side, h - 6).inner(Margin::new((w / 28).clamp(3, 9), 0));
+            let y = (detail.height - 5) / 2;
+            let (title, subtitle, action) = match menu[self.index] {
+                Item::Project(n) => {
+                    let path = &self.projects.items[n].path;
+                    (
+                        safe(&path.file_name().unwrap_or_default().to_string_lossy()),
+                        safe(&path.to_string_lossy()),
+                        tr("Continue project", "继续项目"),
+                    )
+                }
+                Item::Demo => (
+                    tr("Free shipping from 50", "订单满 50 元包邮").into(),
+                    tr(
+                        "Local simulation in a temporary project. No account needed.",
+                        "在临时项目里模拟一次修改，无需账号。",
+                    )
+                    .into(),
+                    tr("Try it", "开始体验"),
+                ),
+                Item::Browse => (
+                    tr("Open a project", "打开项目").into(),
+                    tr("Select a folder marked Git.", "选择带 Git 标记的文件夹。").into(),
+                    tr("Browse", "浏览文件夹"),
+                ),
+                Item::Paste => (
+                    tr("Open by path", "通过路径打开").into(),
+                    tr(
+                        "Use the project's local folder path.",
+                        "使用项目在本机的文件夹路径。",
+                    )
+                    .into(),
+                    tr("Enter path", "输入路径"),
+                ),
+            };
+            at(
+                f,
+                detail,
+                y + 1,
+                Line::from(clip(&title, detail.width as usize))
+                    .fg(INK)
+                    .bold(),
+            );
+            at(
+                f,
+                detail,
+                y + 2,
+                Line::from(tail(&subtitle, detail.width as usize)).fg(DIM),
+            );
+            let cta = format!("  {action}  →  ");
+            let button = Rect::new(
+                detail.x,
+                detail.y + y + 4,
+                Line::from(cta.clone()).width() as u16,
+                1,
+            );
+            at(f, button, 0, Line::from(cta).fg(BG).bg(MINT).bold());
+            self.controls.add(button, Target::Key(Enter));
+        }
+        let info = Rect::new(pad, h - 3, w - 2 * pad, 1);
+        if !self.notice.is_empty() {
+            at(f, info, 0, Line::from(safe(&self.notice)).fg(GOLD));
+        } else if let Item::Project(n) = menu[self.index] {
+            let path = safe(&self.projects.items[n].path.to_string_lossy());
+            at(
+                f,
+                info,
+                0,
+                Line::from(if wide {
+                    tr(
+                        "F Pin or unpin    Del Forget path",
+                        "F 收藏或取消    Del 移除记录",
+                    )
+                    .into()
+                } else {
+                    tail(&path, info.width as usize)
+                })
+                .fg(DIM),
+            );
+        }
+        let bar = Rect::new(0, h - 2, w, 2);
+        fill(f, bar, PANEL);
+        let line = bar.inner(Margin::new(pad, 0));
+        at(f, line, 0, self.health.summary());
+        self.controls
+            .add(Rect::new(line.x, line.y, line.width, 1), Target::Key(F(1)));
+        self.controls.buttons(
+            f,
+            Rect::new(line.x, h - 1, line.width, 1),
+            &[
+                (Enter, tr("Enter Open", "回车 打开")),
+                (Char('h'), tr("H Home folder", "H 用户目录")),
+                (Char('q'), tr("Q Quit", "Q 退出")),
+            ],
+        );
     }
 
     fn draw(&mut self, f: &mut Frame) {
@@ -284,9 +604,50 @@ impl Home {
             self.language.draw(f, &mut self.controls);
             return;
         }
-        let w = size.width.min(88) - 4;
-        let h = size.height.min(26);
-        let area = Rect::new((size.width - w) / 2, (size.height - h) / 2, w, h);
+        if let Some(error) = &self.failed {
+            let inner = size.inner(Margin::new(3, 1));
+            at(
+                f,
+                inner,
+                1,
+                Line::from(tr("Could not open project", "未能打开项目"))
+                    .fg(GOLD)
+                    .bold(),
+            );
+            at(
+                f,
+                inner,
+                3,
+                Line::from(tail(
+                    &safe(&error.path.to_string_lossy()),
+                    inner.width as usize,
+                ))
+                .fg(BLUE),
+            );
+            f.render_widget(
+                Paragraph::new(safe(&error.message))
+                    .wrap(Wrap { trim: true })
+                    .fg(INK),
+                Rect::new(inner.x, inner.y + 5, inner.width, inner.height - 8),
+            );
+            self.controls.buttons(
+                f,
+                Rect::new(inner.x, inner.bottom() - 2, inner.width, 1),
+                &[
+                    (Enter, tr("Enter Retry", "回车 重试")),
+                    (Esc, tr("Esc Back", "Esc 返回")),
+                    (Char('p'), tr("P Edit path", "P 修改路径")),
+                ],
+            );
+            return;
+        }
+        if self.access.guided && matches!(self.page, Page::Start) {
+            self.hub(f, size);
+            return;
+        }
+        let area = size;
+        let w = area.width;
+        let h = area.height;
         let inside = area.inner(Margin::new(2, 0));
         let width = inside.width as usize;
         let banner = Rect::new(area.x, area.y, w, 3);
@@ -508,19 +869,39 @@ impl Home {
                     (F(3), tr("F3 Offline", "F3 仅离线")),
                 ]
             }
-            Page::Folders { dir, items } => {
+            Page::Folders {
+                dir,
+                items,
+                project,
+            } => {
                 let slots = (h - 8) as usize;
                 let start = (self.index + 1).saturating_sub(slots);
                 for i in (start..=items.len()).take(slots) {
                     let y = 5 + (i - start) as u16;
                     if i == 0 {
-                        row(
-                            i,
-                            y,
-                            tr("Open this folder", "打开当前目录"),
-                            if dir.join(".git").exists() { "Git" } else { "" },
-                            false,
-                        );
+                        match project {
+                            Some(p) if p == dir => {
+                                row(i, y, tr("Open this project", "打开当前项目"), "Git", false)
+                            }
+                            Some(p) => row(
+                                i,
+                                y,
+                                &format!(
+                                    "{}  {}",
+                                    tr("Open parent project", "打开所属项目"),
+                                    tail(&safe(&p.to_string_lossy()), width.saturating_sub(30))
+                                ),
+                                "Git",
+                                false,
+                            ),
+                            None => row(
+                                i,
+                                y,
+                                tr("No Git project in this folder", "此目录不是 Git 项目"),
+                                tr("Refresh", "刷新"),
+                                false,
+                            ),
+                        }
                     } else {
                         let p = &items[i - 1];
                         let name = safe(&p.file_name().unwrap_or_default().to_string_lossy());
@@ -609,6 +990,10 @@ impl Home {
         };
         let hint = if self.notice.is_empty() {
             match self.page {
+                Page::Folders { project: None, .. } => tr(
+                    "Select a Git folder. Use ← to go up.",
+                    "请选择带 Git 标记的目录，按 ← 返回上级。",
+                ),
                 Page::Health => tr(
                     "R rechecks installed tools. Esc returns home.",
                     "按 R 重新检测工具，按 Esc 返回首页。",
@@ -712,7 +1097,9 @@ impl Home {
                             _ => (),
                         }
                     }
-                    Event::Paste(text) if !small && !self.language.open() => {
+                    Event::Paste(text)
+                        if !small && !self.language.open() && self.failed.is_none() =>
+                    {
                         if !matches!(self.page, Page::Input(_) | Page::Locate { .. }) {
                             self.page = Page::Input(String::new());
                         }
@@ -729,6 +1116,7 @@ impl Home {
 
 pub fn home(cwd: &Path, folder: Option<&str>, access: impl Into<super::Access>) -> Result<()> {
     let mut ui = Home {
+        failed: None,
         controls: Controls::default(),
         language: Picker::default(),
         cwd: cwd.to_owned(),
@@ -740,11 +1128,27 @@ pub fn home(cwd: &Path, folder: Option<&str>, access: impl Into<super::Access>) 
         notice: String::new(),
     };
     let mut next = folder.map(|s| Choice::Open(cwd.join(s)));
+    if let Some(Choice::Open(path)) = &next {
+        ui.page = Page::Input(path.to_string_lossy().into_owned());
+        if path.is_dir() && !path.join(".git").exists() {
+            match ui.browse(path.clone()) {
+                Ok(()) => next = None,
+                Err(err) => {
+                    ui.notice = err.to_string();
+                    next = None;
+                }
+            }
+        }
+    }
     loop {
         let choice = if let Some(c) = next.take() {
             c
         } else {
             ui.choose()?
+        };
+        let attempted = match &choice {
+            Choice::Open(p) => Some(p.clone()),
+            _ => None,
         };
         let result = match choice {
             Choice::Exit => return Ok(()),
@@ -753,14 +1157,26 @@ pub fn home(cwd: &Path, folder: Option<&str>, access: impl Into<super::Access>) 
                 "请先安装 Git 并加入 PATH。按 F1 查看环境。",
             )
             .into()),
+            Choice::Demo if ui.access.guided => super::studio::demo(&mut ui.access),
             Choice::Demo => project(cwd, true, &[], Some(&mut ui.projects), &mut ui.access),
             Choice::Open(path) => git::head(&path).and_then(|_| {
                 if let Page::Locate { index, .. } = ui.page {
                     ui.projects.relocate(index, &path)?;
+                    ui.page = Page::Input(path.to_string_lossy().into_owned());
                 }
-                project(&path, false, &[], Some(&mut ui.projects), &mut ui.access)
+                if ui.access.guided {
+                    super::studio::open(&path, &mut ui.projects, &mut ui.access, false)
+                } else {
+                    project(&path, false, &[], Some(&mut ui.projects), &mut ui.access)
+                }
             }),
         };
+        if let Some(path) = attempted {
+            if ui.handle_open(path, result) {
+                return Ok(());
+            }
+            continue;
+        }
         ui.start();
         match result {
             Ok(false) => return Ok(()),
@@ -775,9 +1191,137 @@ mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
 
+    fn picker(cwd: &Path) -> Home {
+        Home {
+            failed: None,
+            controls: Controls::default(),
+            language: Picker::default(),
+            cwd: cwd.to_owned(),
+            access: super::super::Access::studio(Policy::Host).unwrap(),
+            projects: Projects::default(),
+            health: Health {
+                git: Some("git".into()),
+                ..Health::default()
+            },
+            page: Page::Start,
+            index: 0,
+            notice: String::new(),
+        }
+    }
+
+    #[test]
+    fn enter_stays_in_plain_directories_and_offers_the_containing_project() {
+        let root = crate::demo::create_temp_project("picker").unwrap();
+        let repo = root.join("工程");
+        let child = repo.join("src");
+        fs::create_dir_all(&child).unwrap();
+        fs::create_dir(repo.join(".git")).unwrap();
+        let mut ui = picker(&root);
+        let mut term = Terminal::new(TestBackend::new(210, 51)).unwrap();
+        term.draw(|f| ui.draw(f)).unwrap();
+        let screen = format!("{}", term.backend());
+        assert!(!screen.contains(tr("Describe task", "说出需求")));
+        assert!(!screen.contains(tr("Work in a copy.", "自动准备副本和存档")));
+        ui.key(KeyCode::Enter).unwrap();
+        assert!(ui.key(KeyCode::Enter).unwrap().is_none());
+        assert!(matches!(&ui.page,Page::Folders{dir,..} if dir==&root));
+        ui.key(KeyCode::Down).unwrap();
+        ui.key(KeyCode::Right).unwrap();
+        ui.key(KeyCode::Down).unwrap();
+        ui.key(KeyCode::Enter).unwrap();
+        assert!(matches!(&ui.page,Page::Folders{dir,..} if dir==&child));
+        // Read the completed frame. TestBackend's incremental display may
+        // retain previous symbols under the trailing cell of a wide glyph.
+        let frame = term.draw(|f| ui.draw(f)).unwrap();
+        let row: String = (0..frame.area.width)
+            .map(|x| frame.buffer[(x, 5)].symbol())
+            .collect::<String>()
+            .replace(' ', "");
+        assert!(
+            row.contains(tr("Openparentproject", "打开所属项目")),
+            "{row}"
+        );
+        let key = ui.mouse(ui.controls.click(Target::Row(0))).unwrap();
+        assert!(matches!(ui.key(key).unwrap(),Some(Choice::Open(p)) if p==repo));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failed_open_retries_same_project_and_escape_keeps_selection_and_draft() {
+        let root = crate::demo::create_temp_project("retry").unwrap();
+        let repo = root.join("test project");
+        fs::create_dir(&repo).unwrap();
+        git::output(git::command(&repo).args(["init", "-q"])).unwrap();
+        let mut ui = picker(&root);
+        ui.browse(root.clone()).unwrap();
+        ui.key(KeyCode::Down).unwrap();
+        let selected = ui.index;
+        let mut term = Terminal::new(TestBackend::new(60, 16)).unwrap();
+        for _ in 0..2 {
+            let Some(Choice::Open(path)) = ui.key(KeyCode::Enter).unwrap() else {
+                panic!("expected open")
+            };
+            assert_eq!(path, repo);
+            let error = git::head(&path).unwrap_err();
+            assert!(!ui.handle_open(path, Err(error)));
+            term.draw(|f| ui.draw(f)).unwrap();
+            assert!(
+                format!("{}", term.backend())
+                    .contains(tr("Could not open project", "未能打开项目"))
+            );
+        }
+        let back = ui
+            .mouse(ui.controls.click(Target::Key(KeyCode::Esc)))
+            .unwrap();
+        ui.key(back).unwrap();
+        assert_eq!(ui.index, selected);
+        assert!(matches!(&ui.page,Page::Folders{dir,..} if dir==&root));
+        ui.page = Page::Input("test project".into());
+        let error = git::head(&repo).unwrap_err();
+        ui.handle_open(repo.clone(), Err(error));
+        ui.key(KeyCode::Esc).unwrap();
+        assert!(matches!(&ui.page,Page::Input(s) if s=="test project"));
+        assert!(!repo.join(".fon").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn studio_home_uses_resized_terminal_and_rebuilds_mouse_targets() {
+        let mut ui = Home {
+            failed: None,
+            controls: Controls::default(),
+            language: Picker::default(),
+            cwd: env::temp_dir(),
+            access: super::super::Access::studio(Policy::Host).unwrap(),
+            projects: Projects::default(),
+            health: Health::default(),
+            page: Page::Start,
+            index: 0,
+            notice: String::new(),
+        };
+        let mut terminal = Terminal::new(TestBackend::new(60, 16)).unwrap();
+        for (width, height) in [(60, 16), (112, 32), (210, 51), (60, 16)] {
+            terminal.backend_mut().resize(width, height);
+            terminal.resize(Rect::new(0, 0, width, height)).unwrap();
+            terminal.draw(|f| ui.draw(f)).unwrap();
+            let lang = ui.controls.click(Target::Key(KeyCode::F(2)));
+            assert!(lang.column > width - 20);
+            let exit = ui.controls.click(Target::Key(KeyCode::Char('q')));
+            assert_eq!(exit.row, height - 1);
+            let demo = ui.controls.click(Target::Row(2));
+            assert_eq!(ui.mouse(demo), Some(KeyCode::Enter));
+            assert!(matches!(
+                ui.key(KeyCode::Enter).unwrap(),
+                Some(Choice::Demo)
+            ));
+            ui.start();
+        }
+    }
+
     #[test]
     fn language_picker_keeps_the_path_and_studio_lock() {
         let mut ui = Home {
+            failed: None,
             controls: Controls::default(),
             language: Picker::default(),
             cwd: env::temp_dir(),
@@ -840,6 +1384,7 @@ mod tests {
         fs::create_dir_all(project.join(".git")).unwrap();
         let file = Some(root.join("state"));
         let mut ui = Home {
+            failed: None,
             controls: Controls::default(),
             language: Picker::default(),
             cwd: root.clone(),

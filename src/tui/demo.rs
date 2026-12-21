@@ -46,7 +46,7 @@ pub fn command(root: &std::path::Path, policy: super::Policy) -> &'static [&'sta
 
 // Both attempts start at the same revision. A fixes the price, B fixes the
 // inclusive comparison too. Only the bundled example runs a command by default.
-pub fn create() -> Result<PathBuf> {
+pub(super) fn project() -> Result<PathBuf> {
     let root = crate::demo::create_temp_project("shipping")?;
     fs::create_dir(root.join("src"))?;
     fs::write(
@@ -93,6 +93,13 @@ fn above_limit() { assert!(free_shipping(5001)); }
         "-qm",
         "Shipping rules",
     ]))?;
+    Ok(root)
+}
+
+pub fn create() -> Result<PathBuf> {
+    let root = project()?;
+    let file = "src/lib.rs";
+    let original = fs::read_to_string(root.join(file))?;
     let a = Task::create(&root, "A", None)?;
     fs::write(a.work().join(file), original.replace("6000", "5000"))?;
     let b = Task::create(&root, "B", None)?;

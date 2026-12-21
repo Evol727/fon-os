@@ -57,6 +57,21 @@ pub struct Task {
     pub base: String,
 }
 
+pub(crate) fn unused_name<'a>(names: impl Iterator<Item = &'a str>) -> String {
+    let used: std::collections::HashSet<_> = names.map(str::to_ascii_lowercase).collect();
+    for i in 0..=used.len() {
+        let hint = if i < 26 {
+            ((b'A' + i as u8) as char).to_string()
+        } else {
+            format!("work-{}", i + 1)
+        };
+        if !used.contains(&hint.to_ascii_lowercase()) {
+            return hint;
+        }
+    }
+    unreachable!("more candidates than workspaces")
+}
+
 impl Task {
     pub fn list(root: &Path) -> Result<Vec<(String, Self)>> {
         if !root.join(".fon").try_exists()? {

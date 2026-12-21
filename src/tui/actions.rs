@@ -146,19 +146,7 @@ impl App<'_> {
     }
 
     fn unused_name(rows: &[super::Attempt]) -> String {
-        let used: std::collections::HashSet<_> =
-            rows.iter().map(|r| r.name.to_ascii_lowercase()).collect();
-        for i in 0..=rows.len() {
-            let hint = if i < 26 {
-                ((b'A' + i as u8) as char).to_string()
-            } else {
-                format!("work-{}", i + 1)
-            };
-            if !used.contains(&hint.to_ascii_lowercase()) {
-                return hint;
-            }
-        }
-        unreachable!("more candidates than workspaces")
+        crate::workspace::unused_name(rows.iter().map(|r| r.name.as_str()))
     }
 
     pub(super) fn choose_agent(&mut self) {

@@ -293,7 +293,7 @@ pub(super) fn changes(patch: &[u8]) -> (usize, usize) {
     (add, del)
 }
 
-fn diff_lines(patch: &[u8], width: usize) -> Vec<Line<'static>> {
+pub(super) fn diff_lines(patch: &[u8], width: usize) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     let mut in_hunk = false;
     let mut number = 0u32;

@@ -1,6 +1,7 @@
 //! Local Codex handoff. Inspect session metadata only, never copy a transcript
 //! into the repository or guess a conversation with a global --last.
 mod branch;
+pub(crate) mod turn;
 use crate::{Result, Task, directory, tr};
 use chrono::{DateTime, Local};
 use serde::Deserialize;
@@ -147,7 +148,7 @@ impl Scope {
                 .ends_with(&format!("-{}.jsonl", m.id))
             || !matches!(
                 m.source.as_str(),
-                "cli" | "vscode" | "appServer" | "app_server"
+                "cli" | "vscode" | "appServer" | "app_server" | "exec"
             )
             || m.thread_source.as_deref().is_some_and(|s| s != "user")
             || m.parent_thread_id.is_some()

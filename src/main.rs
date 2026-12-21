@@ -34,7 +34,7 @@ fn help() {
             "Fon · Try changes in local Git workspaces
 
   fon home [FOLDER]                Open the project picker or a project
-  fon studio [FOLDER]              Offline checks, F7 Codex, F10 Smart Sandbox
+  fon studio [FOLDER]              Describe a task, review results, F1 Advanced
   fon lang [en|zh]                 Show or save the language. F2 opens the language picker.
   fon save A TITLE                 Save A's files, including Git-visible new files
   fon saves                        List saves, newest first
@@ -67,7 +67,7 @@ Without a sandbox, programs have host permissions. FON_LANG overrides saved lang
             "Fon · 在 Git 项目副本里试验
 
   fon home [目录]                  打开项目首页或指定的项目
-  fon studio [目录]                离线检查，F7 续接 Codex，F10 智能沙箱
+  fon studio [目录]                输入需求，查看成果，F1 高级工具
   fon lang [en|zh]                 查看或设置语言。界面中按 F2 选择语言
   fon save A 名称                  保存 A 的文件进度
   fon saves                        查看存档，最新的在前

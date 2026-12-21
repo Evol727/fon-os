@@ -29,6 +29,6 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y bubblewrap
       - name: Test native sandbox boundaries
-        run: cargo test --locked --test cli -- --ignored sandbox_
+        run: cargo test --locked -- --ignored sandbox_
       - run: cargo build --locked --release
       - run: cargo run --locked --release -- demo

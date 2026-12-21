@@ -87,7 +87,7 @@ pub fn status(policy: Policy, task: &Task, mut cmd: Command, purpose: Purpose) -
     while !check.finished()? {
         thread::sleep(Duration::from_millis(10));
     }
-    let (status, stdout, stderr) = check.collect()?;
+    let (status, stdout, stderr) = check.collect(true)?;
     if !quiet {
         let safe = |s: String| {
             s.chars()
@@ -201,7 +201,7 @@ impl Check {
         Ok(self.status.is_some() && self.stdout.is_finished() && self.stderr.is_finished())
     }
 
-    fn collect(self) -> Result<(Outcome, String, String)> {
+    fn collect(self, import: bool) -> Result<(Outcome, String, String)> {
         let status = self
             .status
             .ok_or(tr("Process still running", "程序仍在运行"))?;
@@ -213,7 +213,7 @@ impl Check {
             .stderr
             .join()
             .map_err(|_| tr("stderr reader failed", "读取错误输出失败"))??;
-        if status.success() {
+        if import && status.success() {
             if let Process::Sandbox(run, _) = self.child {
                 run.import()?;
             }
@@ -222,8 +222,14 @@ impl Check {
     }
 
     pub fn finish(self) -> Result<Report> {
+        self.report(true)
+    }
+
+    // Automated checks are observers. Never merge their build artifacts
+    // or any edits made by a test into the copy under review.
+    pub fn report(self, import: bool) -> Result<Report> {
         let elapsed = self.start.elapsed();
-        let (status, stdout, stderr) = self.collect()?;
+        let (status, stdout, stderr) = self.collect(import)?;
         let text = format!("{}\n{}", stdout.trim_end(), stderr.trim_end())
             .trim()
             .to_owned();

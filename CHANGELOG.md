@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.0-alpha.7](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.7) · Guided Studio · 2026-12-21
+
+- Open a project, describe a task, and review a Codex turn in Studio. Reuse verified chat history, request a stop, refine, restore the last automatic save, or explicitly apply reviewed edits.
+- Scale the project picker and task view to the terminal. Keep manual workspace controls under Advanced.
+- Keep the folder, selection and path draft after a failed open. Show the reason, offer a retry and point to the containing Git project when browsing subdirectories.
+- Run recognized project checks in a disposable offline sandbox. Label whitespace-only checks separately. Try two turns in the local scripted demo without an AI account.
+
 ## [0.1.0-alpha.6](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.6) · Continue Your Work · 2026-12-20
 
 - Choose a local Codex chat in Studio. Fork from the original project, resume a specific copy or start blank. Each launch still requires a fresh approval and a successful save.
