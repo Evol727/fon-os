@@ -3,7 +3,7 @@
 use crate::{Result, Task, directory, git, protection, tr};
 use std::{
     fs,
-    io::{self, Read},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Command, ExitStatus},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -191,42 +191,120 @@ fn validate_tree(root: &Path) -> Result<protection::Rules> {
 }
 
 pub type Stream = Box<dyn Read + Send>;
+pub type Input = Box<dyn Write + Send>;
+type Pipes = (Run, Stream, Stream, Option<Input>);
 
-pub struct Run {
+enum Before {
+    Git(String),
+    Folder(crate::native::Tree),
+}
+enum Child {
     #[cfg(windows)]
-    child: fon_appcontainer::Child,
-    #[cfg(not(windows))]
-    child: std::process::Child,
+    App(fon_appcontainer::Child),
+    Linux(std::process::Child),
+}
+impl Child {
+    fn poll(&mut self) -> io::Result<Option<ExitStatus>> {
+        match self {
+            #[cfg(windows)]
+            Self::App(child) => child.try_wait(),
+            Self::Linux(child) => child.try_wait(),
+        }
+    }
+    fn stop(&mut self) -> io::Result<()> {
+        match self {
+            #[cfg(windows)]
+            Self::App(child) => child.terminate(),
+            Self::Linux(child) => {
+                if child.try_wait()?.is_none() {
+                    child.kill()?;
+                }
+                child.wait()?;
+                Ok(())
+            }
+        }
+    }
+}
+impl Drop for Child {
+    fn drop(&mut self) {
+        #[allow(irrefutable_let_patterns)]
+        if let Self::Linux(child) = self {
+            #[cfg(windows)]
+            for _ in 0..40 {
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+pub struct Run {
+    child: Child,
     scratch: Scratch,
     work: PathBuf,
     base: String,
-    before: String,
+    before: Before,
     rules: protection::Rules,
     outbox: Option<Box<crate::relay::Outbox>>,
 }
 
 impl Run {
     pub fn start(task: &Task, requested: &Command, relay: bool) -> Result<(Self, Stream, Stream)> {
+        let (run, out, err, _) = Self::launch(task, requested, relay, None)?;
+        Ok((run, out, err))
+    }
+
+    pub fn agent(task: &Task, exe: &Path, cli: &Path) -> Result<Pipes> {
+        if !exe.is_absolute() || !cli.is_absolute() {
+            return Err("Absolute paths required".into());
+        }
+        Self::launch(task, &Command::new(exe), false, Some((exe, cli)))
+    }
+
+    fn launch(
+        task: &Task,
+        requested: &Command,
+        relay: bool,
+        tools: Option<(&Path, &Path)>,
+    ) -> Result<Pipes> {
         let work = task.work();
         directory(&work)?;
         let scratch = Scratch::new(&work)?;
         let guest = scratch.0.join("work");
         #[cfg(windows)]
-        let container = fon_appcontainer::Container::new().map_err(|e| {
-            format!(
-                "{} · {e}",
-                tr(
-                    "Could not create Windows sandbox",
-                    "无法创建 Windows 沙箱，请检查当前账户权限"
+        let container = if tools.is_none() {
+            Some(fon_appcontainer::Container::new().map_err(|e| {
+                format!(
+                    "{} · {e}",
+                    tr(
+                        "Could not create Windows sandbox",
+                        "无法创建 Windows 沙箱，请检查当前账户权限"
+                    )
                 )
-            )
-        })?;
+            })?)
+        } else {
+            None
+        };
         #[cfg(windows)]
-        container.create_dir(&guest)?;
+        if let Some(c) = &container {
+            c.create_dir(&guest)?;
+        } else {
+            fs::create_dir(&guest)?;
+        }
         #[cfg(not(windows))]
         fs::create_dir(&guest)?;
-        let before = git::sandbox_snapshot(&work, &task.base)?;
-        git::export(&work, &before, &guest, &scratch.0.join("index"))?;
+        let before = if task.native() {
+            let (_, current) = task.trees()?;
+            current.export(&guest)?;
+            Before::Folder(current)
+        } else {
+            let before = git::sandbox_snapshot(&work, &task.base)?;
+            git::export(&work, &before, &guest, &scratch.0.join("index"))?;
+            Before::Git(before)
+        };
         let rules = validate_tree(&guest)?;
         let mut outbox = None;
         let mut prepare = |cmd: &mut Command| -> Result<()> {
@@ -237,37 +315,34 @@ impl Run {
             Ok(())
         };
 
-        #[cfg(windows)]
-        let (child, out, err) = {
-            let tmp = scratch.0.join("tmp");
-            container.create_temp(&tmp)?;
-            let mut cmd = windows_command(requested, &guest, &tmp)?;
-            prepare(&mut cmd)?;
-            container.spawn(&cmd).map_err(|e| {
-                format!(
-                    "{} · {} · {e}",
-                    tr("AppContainer", "Windows 沙箱无法启动程序"),
-                    cmd.get_program().to_string_lossy()
-                )
-            })?
-        };
-        #[cfg(not(windows))]
-        let (child, out, err) = {
-            let mut cmd = linux_command(requested, &guest)?;
-            prepare(&mut cmd)?;
-            let mut child = cmd
-                .spawn()
-                .map_err(|e| format!("{} · {e}", tr("bubblewrap", "无法启动 bubblewrap 沙箱")))?;
-            let out = child
-                .stdout
-                .take()
-                .ok_or(tr("No sandbox stdout", "无法读取沙箱的标准输出"))?;
-            let err = child
-                .stderr
-                .take()
-                .ok_or(tr("No sandbox stderr", "无法读取沙箱的错误输出"))?;
-            (child, out, err)
-        };
+        let (child, out, err, input): (Child, Stream, Stream, Option<Input>) =
+            if let Some((exe, cli)) = tools {
+                let cmd = bridge_command(&guest, exe, cli)?;
+                spawn_linux(cmd)?
+            } else {
+                #[cfg(windows)]
+                {
+                    let container = container.ok_or("Missing AppContainer")?;
+                    let tmp = scratch.0.join("tmp");
+                    container.create_temp(&tmp)?;
+                    let mut cmd = windows_command(requested, &guest, &tmp)?;
+                    prepare(&mut cmd)?;
+                    let (child, out, err) = container.spawn(&cmd).map_err(|e| {
+                        format!(
+                            "{} · {} · {e}",
+                            tr("AppContainer", "Windows 沙箱无法启动程序"),
+                            cmd.get_program().to_string_lossy()
+                        )
+                    })?;
+                    (Child::App(child), Box::new(out), Box::new(err), None)
+                }
+                #[cfg(not(windows))]
+                {
+                    let mut cmd = linux_command(requested, &guest, None)?;
+                    prepare(&mut cmd)?;
+                    spawn_linux(cmd)?
+                }
+            };
         let run = Self {
             child,
             scratch,
@@ -277,24 +352,14 @@ impl Run {
             rules,
             outbox,
         };
-        Ok((run, Box::new(out), Box::new(err)))
+        Ok((run, out, err, input))
     }
 
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        self.child.try_wait()
+        self.child.poll()
     }
-
     pub fn terminate(&mut self) -> io::Result<()> {
-        #[cfg(windows)]
-        self.child.terminate()?;
-        #[cfg(not(windows))]
-        {
-            // bwrap runs the command in a private PID namespace with
-            // --die-with-parent. Reap it before tearing down the checkout.
-            self.child.kill()?;
-            self.child.wait()?;
-        }
-        Ok(())
+        self.child.stop()
     }
 
     pub fn import(&self) -> Result<()> {
@@ -315,7 +380,13 @@ impl Run {
             .transpose()?
             .flatten();
         directory(&self.work)?;
-        git::import(&self.work, &self.base, &self.before, &guest)?;
+        match &self.before {
+            Before::Git(tree) => git::import(&self.work, &self.base, tree, &guest)?,
+            Before::Folder(tree) => {
+                let after = crate::native::Tree::scan(&guest, false, Some(tree))?;
+                tree.apply(&self.work, &after, false, false)?;
+            }
+        }
         if let (Some(outbox), Some(post)) = (&self.outbox, post) {
             outbox.commit(post)?;
         }
@@ -323,13 +394,21 @@ impl Run {
     }
 }
 
-// On Windows the kill-on-close job is dropped before the scratch directory.
-#[cfg(not(windows))]
-impl Drop for Run {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
+type LinuxPipes = (Child, Stream, Stream, Option<Input>);
+fn spawn_linux(mut cmd: Command) -> Result<LinuxPipes> {
+    let mut child = cmd.spawn().map_err(|e| {
+        format!(
+            "{} · {e}",
+            tr(
+                "Cannot start isolated Linux sandbox",
+                "无法启动 Linux 隔离环境"
+            )
+        )
+    })?;
+    let out = child.stdout.take().ok_or("No stdout")?;
+    let err = child.stderr.take().ok_or("No stderr")?;
+    let input = child.stdin.take().map(|v| Box::new(v) as Input);
+    Ok((Child::Linux(child), Box::new(out), Box::new(err), input))
 }
 
 fn guest_env(cmd: &mut Command, requested: &Command) {
@@ -386,7 +465,117 @@ fn windows_command(requested: &Command, guest: &Path, tmp: &Path) -> Result<Comm
 }
 
 #[cfg(not(windows))]
-fn linux_command(requested: &Command, guest: &Path) -> Result<Command> {
+fn bridge_command(guest: &Path, exe: &Path, cli: &Path) -> Result<Command> {
+    let mut cmd = linux_command(&Command::new(exe), guest, Some((exe, cli)))?;
+    guest_env(&mut cmd, &Command::new(exe));
+    Ok(cmd)
+}
+#[cfg(windows)]
+fn wsl_path(path: &Path) -> Result<String> {
+    let canonical = path.canonicalize()?;
+    let raw = canonical.to_str().ok_or("Non-UTF8 path")?;
+    let raw = raw.strip_prefix(r"\\?\").unwrap_or(raw);
+    if raw.as_bytes().get(1..3) != Some(b":\\") || !raw.as_bytes()[0].is_ascii_alphabetic() {
+        return Err(tr(
+            "Choose a project on a local drive.",
+            "请选择本机盘符下的项目。",
+        )
+        .into());
+    }
+    Ok(format!(
+        "/mnt/{}/{}",
+        raw[..1].to_ascii_lowercase(),
+        raw[3..].replace('\\', "/")
+    ))
+}
+
+// No shell or distro login scripts. All mounts and executables are absolute.
+// Do not use the Windows desktop CLI here. Its home path resolution requires
+// volume APIs unavailable to AppContainers, even with a private writable home.
+#[cfg(windows)]
+fn bridge_command(guest: &Path, exe: &Path, cli: &Path) -> Result<Command> {
+    use std::process::Stdio;
+    let win = PathBuf::from(std::env::var_os("SystemRoot").ok_or("SystemRoot")?);
+    let system = win.join("System32");
+    let bin = exe.with_file_name("linux");
+    if cli != bin.join("codex") {
+        return Err("Missing packaged Codex".into());
+    }
+    let bwrap = wsl_path(&bin.join("bwrap"))?;
+    let mut cmd = Command::new(system.join("wsl.exe"));
+    cmd.current_dir(&system)
+        .env_clear()
+        .env("SystemRoot", &win)
+        .env("WINDIR", &win)
+        .args([
+            "--distribution",
+            "Ubuntu",
+            "--cd",
+            "/",
+            "--exec",
+            "/usr/bin/env",
+            "-i",
+            "HOME=/home/fon",
+            "TMPDIR=/tmp",
+            "PATH=/fon-tools:/usr/local/bin:/usr/bin:/bin",
+            "LANG=C.UTF-8",
+            "FON_SANDBOX=1",
+            "NO_COLOR=1",
+        ])
+        .arg(&bwrap)
+        .args(ISOLATE);
+    for dir in ["/usr", "/bin", "/sbin", "/lib", "/lib64"] {
+        cmd.args(["--ro-bind-try", dir, dir]);
+    }
+    cmd.args(MOUNTS)
+        .arg(wsl_path(guest)?)
+        .args(["/work", "--chdir", "/work", "--ro-bind"])
+        .arg(&bwrap)
+        .arg("/fon-tools/bwrap")
+        .arg("--ro-bind")
+        .arg(wsl_path(&bin.join("rg"))?)
+        .arg("/fon-tools/rg")
+        .arg("--ro-bind")
+        .arg(wsl_path(&bin.join("fon"))?)
+        .arg("/fon")
+        .arg("--ro-bind")
+        .arg(wsl_path(cli)?)
+        .args(["/codex", "--", "/fon", "__codex-bridge"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    Ok(cmd)
+}
+const ISOLATE: &[&str] = &[
+    "--unshare-all",
+    "--unshare-user",
+    "--new-session",
+    "--die-with-parent",
+    "--cap-drop",
+    "ALL",
+    "--hostname",
+    "fon",
+];
+const MOUNTS: &[&str] = &[
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+    "--tmpfs",
+    "/home",
+    "--dir",
+    "/home/fon",
+    "--bind",
+];
+
+#[cfg(not(windows))]
+fn linux_command(
+    requested: &Command,
+    guest: &Path,
+    tools: Option<(&Path, &Path)>,
+) -> Result<Command> {
     use std::process::Stdio;
     if !cfg!(target_os = "linux") {
         return Err(tr("Sandbox unavailable on this OS.", "当前系统不支持沙箱。").into());
@@ -398,21 +587,23 @@ fn linux_command(requested: &Command, guest: &Path) -> Result<Command> {
     let mut cmd = Command::new(bwrap);
     cmd.current_dir("/")
         .env_clear()
-        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
-        .env("HOME", "/tmp/home")
+        .env(
+            "PATH",
+            if tools.is_some() {
+                "/fon-tools:/usr/local/bin:/usr/bin:/bin"
+            } else {
+                "/usr/local/bin:/usr/bin:/bin"
+            },
+        )
+        .env("HOME", "/home/fon")
         .env("TMPDIR", "/tmp")
         .env("LANG", "C.UTF-8")
-        .args([
-            "--unshare-all",
-            "--unshare-user",
-            "--disable-userns",
-            "--new-session",
-            "--die-with-parent",
-            "--cap-drop",
-            "ALL",
-            "--hostname",
-            "fon",
-        ]);
+        .args(ISOLATE);
+    // Codex workspace-write starts its own sandbox *inside* our offline
+    // namespace. Ordinary commands have no reason to create nested namespaces.
+    if tools.is_none() {
+        cmd.arg("--disable-userns");
+    }
     for dir in ["/usr", "/bin", "/sbin", "/lib", "/lib64"] {
         if let Ok(real) = Path::new(dir).canonicalize() {
             if guest.canonicalize()?.starts_with(real) {
@@ -425,24 +616,26 @@ fn linux_command(requested: &Command, guest: &Path) -> Result<Command> {
             cmd.args(["--ro-bind", dir, dir]);
         }
     }
-    cmd.args([
-        "--proc",
-        "/proc",
-        "--dev",
-        "/dev",
-        "--tmpfs",
-        "/tmp",
-        "--dir",
-        "/tmp/home",
-        "--bind",
-    ])
-    .arg(guest)
-    .args(["/work", "--chdir", "/work", "--"])
-    .arg(requested.get_program())
-    .args(requested.get_args())
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    cmd.args(MOUNTS)
+        .arg(guest)
+        .args(["/work", "--chdir", "/work"]);
+    if let Some((exe, cli)) = tools {
+        cmd.arg("--ro-bind")
+            .arg(crate::agent::resolve("bwrap").ok_or("bwrap missing")?)
+            .arg("/fon-tools/bwrap");
+        cmd.arg("--ro-bind")
+            .arg(exe)
+            .args(["/fon", "--ro-bind"])
+            .arg(cli)
+            .args(["/codex", "--", "/fon", "__codex-bridge"])
+            .stdin(Stdio::piped());
+    } else {
+        cmd.arg("--")
+            .arg(requested.get_program())
+            .args(requested.get_args())
+            .stdin(Stdio::null());
+    }
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     Ok(cmd)
 }
 

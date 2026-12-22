@@ -103,8 +103,14 @@ impl Save {
         validate_title(name)?;
         let task = Task::open(root, source)?;
         let work = task.work();
-        let tree = git::snapshot(&work, &task.base)?;
-        let patch = git::patch_from_tree(&work, &task.base, tree.clone(), None)?;
+        let (tree, patch) = if task.native() {
+            let (before, after) = task.trees()?;
+            (after.save(root)?, before.diff(&after)?.0)
+        } else {
+            let tree = git::snapshot(&work, &task.base)?;
+            let patch = git::patch_from_tree(&work, &task.base, tree.clone(), None)?;
+            (tree, patch)
+        };
         let saves = saves_dir(root)?;
         match fs::create_dir(&saves) {
             Ok(()) => {}
@@ -166,12 +172,9 @@ impl Save {
         let ["fon-save-v1", base, tree, source, name] = fields.as_slice() else {
             return Err(invalid.into());
         };
-        if !matches!(base.len(), 40 | 64)
+        if !crate::native::valid_id(base)
+            || !crate::native::valid_id(tree)
             || base.len() != tree.len()
-            || !base
-                .bytes()
-                .chain(tree.bytes())
-                .all(|b| b.is_ascii_hexdigit())
         {
             return Err(invalid.into());
         }
@@ -296,7 +299,16 @@ impl Save {
         }
         let patch = read_file(&saves.join(self.id.to_string()), "changes.patch")?;
         Task::build(root, target, &self.base, |dest| {
-            git::checkout_saved(root, dest, &self.base)?;
+            if self.base.starts_with('n') {
+                let base = crate::native::Tree::load(root, &self.base)?;
+                let tree = crate::native::Tree::load(root, &self.tree)?;
+                if base.diff(&tree)?.0 != patch {
+                    return Err(invalid.into());
+                }
+                return tree.export(dest);
+            }
+            let source = crate::snapshot::source(root, &self.base)?;
+            git::checkout_saved(&source, dest, &self.base)?;
             git::apply(dest, &patch, false)?;
             if git::snapshot(dest, &self.base)? != self.tree {
                 return Err(invalid.into());

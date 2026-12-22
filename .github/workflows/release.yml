@@ -42,7 +42,15 @@ jobs:
           }
           & $exe demo
           if ($LASTEXITCODE -ne 0) { throw 'Demo failed' }
-          Compress-Archive -LiteralPath $exe,'demo.cmd','tui.cmd','relay-demo.cmd','docs','README.md','README.zh-CN.md','CHANGELOG.md','LICENSE' -DestinationPath "fon-$env:TAG-windows-x86_64.zip"
+          # The Windows CLI calls the matching Linux Fon helper under WSL.
+          # Optional upstream Codex tools are fetched only at the user's request.
+          rustup target add x86_64-unknown-linux-musl
+          if ($LASTEXITCODE -ne 0) { throw 'Linux target unavailable' }
+          cargo build --locked --release --target x86_64-unknown-linux-musl
+          if ($LASTEXITCODE -ne 0) { throw 'Linux helper build failed' }
+          New-Item -ItemType Directory -Path linux | Out-Null
+          Copy-Item -LiteralPath 'target/x86_64-unknown-linux-musl/release/fon' -Destination linux
+          Compress-Archive -LiteralPath $exe,'linux','setup-codex.cmd','demo.cmd','tui.cmd','relay-demo.cmd','docs','README.md','README.zh-CN.md','CHANGELOG.md','LICENSE' -DestinationPath "fon-$env:TAG-windows-x86_64.zip"
       - name: Check and package Linux binary
         if: runner.os == 'Linux'
         shell: bash

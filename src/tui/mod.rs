@@ -439,7 +439,12 @@ impl<'a> App<'a> {
                         } else {
                             None
                         };
-                        Task::create(self.root, &name, parent)?;
+                        if self.access.guided {
+                            crate::snapshot::Start::capture(self.root)?
+                                .fork(self.root, &name, parent)?;
+                        } else {
+                            Task::create(self.root, &name, parent)?;
+                        }
                         self.reload(false, &name)?;
                     }
                     _ => (),

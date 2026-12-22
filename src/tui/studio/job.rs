@@ -1,11 +1,11 @@
 //! Run one request in a prepared copy. No UI state or input is shared
 //! with the child. Every new turn goes through a new authorization.
+use super::super::smart::Finding;
 use super::{Agent, Desk};
 use crate::{
     Result, Task, agent, codex,
     execution::{self, Check, Purpose},
     git,
-    relay::Outbox,
     sandbox::Policy,
     save::Save,
     tr,
@@ -13,7 +13,6 @@ use crate::{
 use std::{
     fs,
     path::PathBuf,
-    process::Command,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -32,14 +31,13 @@ pub(super) struct Job {
 
 pub(super) struct Outcome {
     pub summary: String,
-    pub thread: Option<String>,
     pub check: String,
-    pub passed: bool,
+    pub finding: Finding,
     pub log: String,
 }
 
 enum Work {
-    Codex(Box<Command>, Option<codex::Chat>),
+    Codex(PathBuf),
     Demo,
     Inspect,
 }
@@ -47,7 +45,6 @@ enum Work {
 struct Request {
     work: Work,
     name: String,
-    root: PathBuf,
     prompt: String,
     task: Task,
     policy: Policy,
@@ -58,7 +55,8 @@ impl Job {
         let name = &desk.name;
         let root = desk.root;
         let task = desk.current()?;
-        if git::clean_head(root)? != task.base || task.patch(None)? != desk.patch {
+        crate::snapshot::verify(root, &task.base)?;
+        if task.patch(None)? != desk.patch {
             return Err(tr(
                 "Files changed. Reopen the project to review.",
                 "文件有变化，请重开项目核对。",
@@ -67,14 +65,28 @@ impl Job {
         }
         let (work, save) = match &desk.agent {
             Agent::Codex(path) => {
-                let chat = desk.chat().cloned();
-                let tool = super::super::Assistant::OnlineCodex(path.clone(), chat.clone());
-                let (_, args) = tool.settings(desk.access)?;
-                let (save, _, mut cmd) = agent::prepare(root, name, path, args)?;
-                #[cfg(windows)]
-                agent::desktop_codex(&mut cmd);
-                cmd.args(["exec", "--json"]);
-                (Work::Codex(Box::new(cmd), chat), save)
+                if !task.native() && !desk.patch.is_empty() {
+                    crate::snapshot::check_edits(&task.work(), &desk.patch)?;
+                }
+                if !desk.access.can_request_network
+                    || !matches!(desk.access.commands, Policy::Sandbox(_))
+                {
+                    return Err(tr("Offline lock enabled.", "已锁定离线。").into());
+                }
+                if agent::isolated_codex().as_ref() != Some(path) {
+                    return Err(tr(
+                        "Isolated tools changed. Reopen the project.",
+                        "隔离工具路径已变化，请重开项目。",
+                    )
+                    .into());
+                }
+                if !crate::connector::available() {
+                    return Err(tr("Isolated Codex requires FON_OPENAI_API_KEY and system curl.","隔离版 Codex 需要 FON_OPENAI_API_KEY 和系统 curl。不会使用桌面登录或自动转到外部。").into());
+                }
+                (
+                    Work::Codex(path.clone()),
+                    Save::before_agent(root, name, "codex")?,
+                )
             }
             Agent::Demo => (Work::Demo, Save::before_demo(root, name)?),
             Agent::Inspect => (Work::Inspect, Save::quick(root, name)?),
@@ -82,7 +94,6 @@ impl Job {
         let req = Request {
             work,
             name: name.clone(),
-            root: root.into(),
             prompt: desk.request_text(),
             task,
             policy: desk.access.commands,
@@ -141,21 +152,9 @@ impl Drop for Job {
 impl Request {
     fn execute(self, tx: &SyncSender<&'static str>, stop: &Arc<AtomicBool>) -> Result<Outcome> {
         let demo = matches!(self.work, Work::Demo);
-        let (summary, thread) = match self.work {
-            Work::Codex(mut cmd, chat) => {
-                if let Some(chat) = chat {
-                    let _ = tx.try_send(tr("Verifying conversation", "正在核对对话"));
-                    chat.configure(&self.root, &self.task, &mut cmd)?;
-                }
-                let outbox = Outbox::new(&self.task, &self.task.dir, &mut cmd)?;
-                let _ = tx.try_send(tr("Starting Codex", "正在启动 Codex"));
-                let reply = codex::turn::run(*cmd, self.prompt, tx.clone(), stop)?;
-                if !stop.load(Ordering::Acquire) {
-                    if let Some(post) = outbox.take()? {
-                        outbox.commit(post)?;
-                    }
-                }
-                (reply.text, reply.thread)
+        let summary = match self.work {
+            Work::Codex(cli) => {
+                codex::bridge::run(&self.task, &cli, self.prompt, self.policy, tx, stop)?
             }
             Work::Demo => {
                 let _ = tx.try_send(tr("Editing the demo rule", "正在修改演示规则"));
@@ -187,34 +186,30 @@ impl Request {
                         "已将包邮门槛从 60 元改为 50 元，刚好 50 元也包邮。",
                     )
                 };
-                (summary.into(), None)
+                summary.into()
             }
-            Work::Inspect => (
-                tr(
-                    "Checked the current copy locally. No model was used.",
-                    "仅检查当前副本，没有调用模型。",
-                )
-                .into(),
-                None,
-            ),
+            Work::Inspect => tr(
+                "Checked the current copy locally. No model was used.",
+                "仅检查当前副本，没有调用模型。",
+            )
+            .into(),
         };
         if stop.load(Ordering::Acquire) {
             return Err("Stopped".into());
         }
         let _ = tx.try_send(tr("Checking the copy offline", "正在离线检查副本"));
-        let (check, passed, log) = verify(&self.task, &self.name, self.policy, demo, stop)
+        let (check, finding, log) = verify(&self.task, &self.name, self.policy, demo, stop)
             .unwrap_or_else(|e| {
                 (
                     tr("Check unavailable", "未能完成检查").into(),
-                    false,
+                    Finding::Blocked,
                     e.to_string(),
                 )
             });
         Ok(Outcome {
             summary,
-            thread,
             check,
-            passed,
+            finding,
             log,
         })
     }
@@ -226,23 +221,50 @@ fn verify(
     policy: Policy,
     demo: bool,
     stop: &AtomicBool,
-) -> Result<(String, bool, String)> {
+) -> Result<(String, Finding, String)> {
     let dir = task.work();
     let spec: &[&str] = if demo {
         super::super::demo::command(&dir, policy)
-    } else if dir.join("Cargo.toml").is_file() && agent::resolve("cargo").is_some() {
+    } else if dir.join("Cargo.toml").is_file() {
         &["cargo", "test", "--offline", "--locked"]
-    } else if dir.join("package.json").is_file()
-        && dir.join("test").is_dir()
-        && agent::resolve("node").is_some()
-    {
+    } else if dir.join("package.json").is_file() && dir.join("test").is_dir() {
         &["node", "--test"]
-    } else if dir.join("tests").is_dir()
-        && dir.join("pyproject.toml").is_file()
-        && agent::resolve("python").is_some()
-    {
+    } else if dir.join("tests").is_dir() && dir.join("pyproject.toml").is_file() {
         &["python", "-m", "unittest", "discover", "-s", "tests"]
     } else {
+        &[]
+    };
+    let missing = !demo && !spec.is_empty() && agent::resolve(spec[0]).is_none();
+    if spec.is_empty() || missing {
+        if task.native() {
+            let patch = task.patch(None)?;
+            let mut hunk = false;
+            let bad = patch.split(|c| *c == b'\n').any(|l| {
+                if l.starts_with(b"diff --git ") {
+                    hunk = false;
+                }
+                if l.starts_with(b"@@ ") {
+                    hunk = true;
+                }
+                let line = l.strip_suffix(b"\r").unwrap_or(l);
+                hunk && line.starts_with(b"+") && (line.ends_with(b" ") || line.ends_with(b"\t"))
+            });
+            return Ok((
+                tr("Whitespace only", "仅检查空白字符").into(),
+                if bad {
+                    Finding::Failed
+                } else if missing {
+                    Finding::MissingTool
+                } else {
+                    Finding::Whitespace
+                },
+                tr(
+                    "Checked new lines for trailing whitespace. No project tests ran.",
+                    "只检查了新增行的行尾空白，未运行项目测试。",
+                )
+                .into(),
+            ));
+        }
         let tree = git::snapshot(&dir, &task.base)?;
         let result = git::command(&dir)
             .args([
@@ -258,19 +280,37 @@ fn verify(
         if result.status.code().is_none_or(|c| c > 2) {
             return Err(tr("Git check failed", "Git 检查出错").into());
         }
-        return Ok((
-            tr(
-                "Whitespace only · tests not run",
-                "仅检查空白字符 · 未运行测试",
+        let finding = if !result.status.success() {
+            Finding::Failed
+        } else if missing {
+            Finding::MissingTool
+        } else {
+            Finding::Whitespace
+        };
+        let why = if missing {
+            format!(
+                "{} {} · {}",
+                tr("Missing tool", "缺少工具"),
+                spec[0],
+                spec.join(" ")
             )
-            .into(),
-            result.status.success(),
-            String::from_utf8_lossy(&result.stdout)
-                .chars()
-                .take(4096)
-                .collect(),
+        } else {
+            tr(
+                "No supported test layout detected.",
+                "未识别到支持的测试目录结构。",
+            )
+            .into()
+        };
+        let details: String = String::from_utf8_lossy(&result.stdout)
+            .chars()
+            .take(4096)
+            .collect();
+        return Ok((
+            tr("Whitespace only", "仅检查空白字符").into(),
+            finding,
+            format!("{why}\ngit diff --check\n{details}"),
         ));
-    };
+    }
     if !matches!(policy, Policy::Sandbox(_)) {
         return Err("Offline checks only".into());
     }
@@ -293,5 +333,9 @@ fn verify(
     } else {
         spec.join(" ")
     };
-    Ok((label, r.success, format!("{}\n{}", r.outcome, r.text)))
+    Ok((
+        label,
+        Finding::report(&r),
+        format!("{}\n{}", r.outcome, r.text),
+    ))
 }

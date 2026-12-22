@@ -1,4 +1,4 @@
-use crate::{Result, directory, git, tr};
+use crate::{Result, directory, git, snapshot, tr};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -6,6 +6,18 @@ use std::{
 };
 
 const MARKER: &[u8] = b"# fon v1\n*\n";
+
+pub(crate) fn ensure_storage(root: &Path) -> Result<()> {
+    let store = root.join(".fon");
+    if !store.try_exists()? {
+        fs::create_dir(&store)?;
+        fs::write(store.join(".gitignore"), MARKER)?;
+        fs::create_dir(store.join("tasks"))?;
+        fs::create_dir(store.join("archive"))?;
+    }
+    storage(root)?;
+    Ok(())
+}
 
 pub(crate) fn validate(name: &str) -> Result<()> {
     let upper = name.to_ascii_uppercase();
@@ -102,7 +114,7 @@ impl Task {
         directory(&dir)?;
         directory(&dir.join("work"))?;
         let base = fs::read_to_string(dir.join("base"))?;
-        if !matches!(base.len(), 40 | 64) || !base.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !crate::native::valid_id(&base) {
             return Err(tr("Invalid base commit record.", "副本记录损坏。").into());
         }
         Ok(Self { dir, base })
@@ -129,33 +141,29 @@ impl Task {
             )
             .into());
         }
+        if self.native() {
+            let (before, after) = self.trees()?;
+            return Ok(if let Some(other) = other {
+                after.diff(&other.trees()?.1)?
+            } else {
+                before.diff(&after)?
+            }
+            .0);
+        }
         git::patch(&self.work(), &self.base, other.map(Self::work).as_deref())
     }
 
     pub fn create(root: &Path, name: &str, parent: Option<&Self>) -> Result<Self> {
         validate(name)?;
-        let base = git::clean_head(root)?;
-        if parent.is_some_and(|p| p.base != base) {
-            return Err(tr(
-                "The original moved to another commit. Cannot fork this workspace.",
-                "原项目已切换版本，无法从旧副本分叉。",
-            )
-            .into());
+        if parent.is_some_and(Task::native) {
+            let parent = parent.unwrap();
+            snapshot::verify(root, &parent.base)?;
+            return snapshot::Start::committed(parent.base.clone()).fork(root, name, Some(parent));
         }
-        let store = root.join(".fon");
-        if !store.try_exists()? {
-            fs::create_dir(&store)?;
-            fs::write(store.join(".gitignore"), MARKER)?;
-            fs::create_dir(store.join("tasks"))?;
-            fs::create_dir(store.join("archive"))?;
+        if !root.join(".git").try_exists()? || !crate::native::available_git() {
+            return snapshot::Start::capture(root)?.fork(root, name, parent);
         }
-        Self::build(root, name, &base, |dest| {
-            git::checkout(root, dest, &base)?;
-            if let Some(source) = parent {
-                git::apply(dest, &source.patch(None)?, false)?;
-            }
-            Ok(())
-        })
+        snapshot::Start::committed(git::clean_head(root)?).fork(root, name, parent)
     }
 
     pub(crate) fn build(
@@ -213,13 +221,15 @@ impl Task {
         if patch.is_empty() {
             return Err(tr("No changes to apply.", "没有需要写回的改动。").into());
         }
-        if git::clean_head(root)? != self.base {
-            return Err(tr(
-                "The original moved to another commit. Apply cancelled.",
-                "原项目版本已改变，已停止写回。",
-            )
-            .into());
+        snapshot::verify(root, &self.base)?;
+        if self.native() {
+            let (before, after) = self.trees()?;
+            if before.diff(&after)?.0 != patch {
+                return Err(tr("Review changes again.", "改动已变化，请重新检查。").into());
+            }
+            return before.apply(root, &after, true, check_only);
         }
+        snapshot::check_edits(&self.work(), patch)?;
         git::apply(root, patch, true)?;
         if !check_only {
             git::apply(root, patch, false)?;

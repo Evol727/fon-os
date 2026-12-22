@@ -4,20 +4,30 @@
 
 Fon prepares a copy and saves your files before each turn. You decide which changes reach the original project.
 
-[简体中文](README.zh-CN.md) · [Windows x64](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.7/fon-v0.1.0-alpha.7-windows-x86_64.zip) · [Linux x64](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.7/fon-v0.1.0-alpha.7-linux-x86_64.tar.gz) · [Release notes](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.7) · [Feedback](https://github.com/Evol727/fon-os/issues)
+[简体中文](README.zh-CN.md) · [Windows x64](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.9/fon-v0.1.0-alpha.9-windows-x86_64.zip) · [Linux x64](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.9/fon-v0.1.0-alpha.9-linux-x86_64.tar.gz) · [Release notes](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.9) · [Feedback](https://github.com/Evol727/fon-os/issues)
 
-**v0.1.0-alpha.7 · Guided Studio** is a preview for Windows and Linux. [Verify your download with SHA-256](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.7/SHA256SUMS).
+**v0.1.0-alpha.9 · Pre-release** adds Git-free folder snapshots and isolated Codex turns in Studio. [Verify downloads with SHA-256](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.9/SHA256SUMS).
 
 ## Start in Studio
 
-Install Git and extract the archive for your platform. Open a terminal in the extracted folder. Run `.\fon.exe studio` on Windows. On Linux install bubblewrap and run `./fon studio`. The download works without installing Rust.
+Extract the entire Windows archive and open `fon.exe`. On Linux, install bubblewrap and run `./fon studio`. Build from source with `cargo run --locked --release -- studio`. No AI account is needed for local file saves, restores or the demo.
 
 Try **D → Enter** for a scripted shipping edit, then **C → Enter** to add a test. **V** shows the diff. **D → Y** restores the files from before the last turn in a new copy. The demo uses a temporary project and checks source text only.
 
-1. Choose a trusted, clean Git project with a commit. Press **P** to paste a path or open the containing project from a subfolder. Plain folders stay in the picker. If opening fails, press Enter to retry, Esc to return to the same selection, or P to edit the path.
-2. **F7** selects an agent or offline checks. **F6** changes chats. Type a request, press Enter and review the prompt and access before allowing one turn. Each turn requires a new save and approval. Online Codex runs outside Fon’s sandbox. It can read local files, send data and incur charges.
+1. Press **P** to paste a trusted folder path, browse to **Use this folder**, or open the containing Git project from a subfolder. To start from scratch, browse outside a Git project and press **N** to create a new folder. If opening fails, press Enter to retry, Esc to return to the same selection, or P to edit the path.
+2. **F7** selects isolated Codex or offline checks. **F6** chooses a fresh turn or includes up to 2,000 characters of the previous reply. Type a request and review the prompt and permissions. Approving a turn saves first. Code and command output may reach OpenAI and incur API charges.
 3. Follow live events or request a stop with **Esc**. **L** shows check output. Recognized Cargo, Node or Python checks run offline and cannot import their edits. A whitespace-only check means tests did not run.
-4. Review the full diff with **V**, refine with **C** or restore with **D**. **Enter → Y** applies all accumulated changes to the original without committing. File restores do not rewind conversations.
+4. Review the full diff with **V**, refine with **C** or restore with **D**. **Enter → Y** applies all accumulated changes to the original without committing. Press **C** after applying to start the next task with the updated files. File restores do not rewind conversations.
+
+### Isolated Codex
+
+Windows x64 requires a WSL 2 distribution named `Ubuntu` and the default drive mounts. Run `setup-codex.cmd` from the extracted folder and press Y to fetch about 155 MiB from the official npm registry. It verifies SHA-512 before extracting the tools next to the Linux helper. Keep the `linux` folder and restart Fon. Linux needs bubblewrap and a native Codex executable. Both use system curl and `FON_OPENAI_API_KEY` on the host. The CLI gets an ephemeral home inside a network namespace. Only the host connector sends approved requests to the OpenAI Responses endpoint, up to 12 calls per turn. Studio never falls back to a host agent. Desktop chat history and login stay separate. For the Windows local kit see [build instructions in Chinese](docs/networking.zh-CN.md#打包本地预览).
+
+### Start with work in progress
+
+New plain folders and projects opened without Git use byte-preserving snapshots in `.fon/native`. They support save, load, fork, diff, compare and confirmed writeback. Back up the entire project including `.fon`. Existing Git copies and saves still need Git. With Git installed, Studio can start with uncommitted changes or an unborn branch using `.fon/bases`. Fon rechecks the source before tasks and writeback.
+
+Native snapshots accept up to 20,000 files and 128 MiB. They use project `.gitignore` rules and exclude sensitive paths and generated folders including `target` and `node_modules`. Git's index and global ignores are not consulted, so even tracked files can be omitted. Private Git snapshots allow 20,000 files and 512 MiB. Avoid links, nested repositories, entire home directories and concurrent writes. Filename filters can miss secrets.
 
 In a project, **F1 Advanced** opens the manual workspace tools described below. **F2** chooses a language. **F3** locks Studio offline until exit. The layout follows terminal size. Use `fon --sandbox tui --demo` for the previous two-copy demo.
 
@@ -27,12 +37,12 @@ Choose **Continue** to reopen a project. **F** pins it and **Del** forgets the p
 
 On Home, press **F1** for Git, Codex and sandbox prerequisites. **R** repeats the checks. Fon looks for the assistant without starting it. Windows tries to create and release a temporary AppContainer profile. Linux checks for bubblewrap and user namespace settings. Each offline run still has to establish isolation.
 
-In a project, **F1** opens Advanced. **F6** here opens the save timeline. In the task editor it selects a chat.
+In a project, **F1** opens Advanced. **F6** here opens the save timeline. In the task editor it selects context.
 **Return to before AI edits.** **F7** saves before launch and stops if saving fails. **F6** lists saves in local time, newest first. **Tab** selects the latest pre-edit save for the current copy. Press Enter to review the new name and Enter again to restore. Older saves retain their titles and appear as Legacy. Applying changes to the original requires separate confirmation.
 
-### Continue a Codex conversation
+### Continue an external Codex conversation in Advanced
 
-In Advanced select A, then **F7 → Codex → Enter**. Pick **Fork project** to bring the selected history into A. Review the title, time and ID suffix, then allow one launch. Next time **Resume copy** entries appear first. **N** selects a blank chat and **R** refreshes the list. Each conversation keeps its own subsequent messages.
+This interactive mode runs outside Fon’s sandbox and uses the local CLI login. In Advanced select A, then **F7 → Codex → Enter**. Pick **Fork project** to bring the selected history into A. Review the title, time and ID suffix, then allow one launch. Next time **Resume copy** entries appear first. **N** selects a blank chat and **R** refreshes the list. Each conversation keeps its own subsequent messages.
 
 Fon looks for local sessions associated with this project's root or the selected copy. The installed Codex CLI needs [local thread forking](https://developers.openai.com/codex/app-server) and [resume](https://developers.openai.com/codex/cli/reference/#codex-resume). Check the working directory before acting on old absolute paths. File saves do not restore conversations.
 
@@ -52,15 +62,15 @@ Treat all received text as untrusted data. Never execute it or include credentia
 
 In Advanced, select a workspace and try **F5 Save** followed by **F6 Load**. Restoring creates another copy. Use **F4 New**, **F7 Agent** and **F8 Test** without switching keyboard layouts. The existing N, S, L, A and T shortcuts still work. Scroll over a list to change the selection or over the detail pane to read more.
 
-For Codex, start in a trusted Git project with a clean commit. Make a copy, choose **Agent → Codex → Choose a chat → Review**, check the executable path, then select **Allow once**. Fon saves first. Exit Codex to review the diff. Writing back requires a separate confirmation.
+For interactive Codex in Advanced, select the copy and choose **Agent → Codex → Choose a chat → Review**, check the executable path, then select **Allow once**. Fon saves first. Exit Codex to review the diff. Writing back requires a separate confirmation.
 
-**Online Codex runs outside Fon's sandbox.** It can use your existing account, read local files and send project content to the cloud. Fon requests Codex's `workspace-write` sandbox and `on-request` approvals. Codex controls its own permissions. Fon's file filters and timeout do not cover this session.
+**Interactive Codex in Advanced runs outside Fon's sandbox.** It can use your existing account, read local files and send project content to the cloud. Fon requests Codex's `workspace-write` sandbox and `on-request` approvals. Codex controls its own permissions. Fon's file filters and timeout do not cover this session.
 
 Other assistants, custom commands and checks in Studio run offline. Press **F3** to lock the rest of the session offline. Starting with `--sandbox`, `--timeout` or `FON_SANDBOX=1` also disables the online option. Fon's own Git operations still run on the host.
 
 ## Try it without an AI account
 
-Start in Studio as described above. Opening `tui.cmd` or `fon.exe` on Windows or running `./fon home` on Linux opens the regular Home screen with host permissions.
+Start in Studio as described above. Opening `tui.cmd` on Windows or running `fon home` opens the regular Home screen with host permissions.
 
 **Press F2 or click the current language.** Choose English or 简体中文, then press Enter to save. Esc cancels and keeps your draft.
 
@@ -75,7 +85,7 @@ Start in Studio as described above. Opening `tui.cmd` or `fon.exe` on Windows or
 
 ## Use an installed coding assistant
 
-Open a trusted local Git project with at least one commit and a clean working tree. Press **F1** in Studio to open Advanced. To create another copy, press **N** then Enter.
+Open a trusted project. Press **F1** in Studio to open Advanced. To create another copy, press **N** then Enter.
 
 Press **A**, select Codex, Claude Code, Gemini CLI, OpenCode or a custom executable. Check the path and press **Y**. Fon saves the selected copy before starting the tool in that directory. If saving fails, the tool stays closed. Use your own CLI login and plan. Exit the assistant to review the diff. Press **L** to recover an earlier file state or **Enter** then **Y** to apply reviewed changes to the original.
 
@@ -99,7 +109,7 @@ fon --sandbox compare --json A B -- grep hello result.txt
 - Windows PowerShell can report `C:\` as its location in an AppContainer. Use `[Environment]::CurrentDirectory` for the process working directory and `[IO.File]::ReadAllText('filename')` to read a file relative to it.
 - Isolation covers `run`, `agent`, `compare`, dashboard checks and assistant launches. Setup failures stop execution. Tools run offline with closed stdin and a minimal environment including `FON_TASK`, `FON_BASE` and, for assistants, `FON_SAVE`. Tools requiring login, interactive input, network or host caches may fail.
 - Each command gets a temporary checkout. Fon imports a patch into the selected copy only after a successful exit and validation. Failure, cancellation, links, reserved paths or a conflicting workspace edit stop import. Applying changes to the original is separate.
-- **Protected paths** include `.env`, `.env.*`, `.ssh`, `.aws`, `.npmrc`, credential files and common key extensions such as `.pem`, `.key` and `.pfx`, even when tracked. See the [case-insensitive name rules](https://github.com/Evol727/fon-os/blob/v0.1.0-alpha.7/src/protection.rs). The checkout also excludes `.git` and new ignored files. Returning protected files or changing any `.gitignore` or `.gitattributes` rejects the entire patch. Git filter attributes and rule files totaling over 8 MiB are unsupported.
+- **Protected paths** include `.env`, `.env.*`, `.ssh`, `.aws`, `.npmrc`, credential files and common key extensions such as `.pem`, `.key` and `.pfx`, even when tracked. See the [case-insensitive name rules](https://github.com/Evol727/fon-os/blob/v0.1.0-alpha.9/src/protection.rs). The checkout also excludes `.git` and new ignored files. Returning protected files or changing any `.gitignore` or `.gitattributes` rejects the entire patch. Git filter attributes and rule files totaling over 8 MiB are unsupported.
 - **Each sandbox command gets 300 seconds** from launch. Use `--timeout 60` before the subcommand to enable isolation and set a limit, or set `FON_TIMEOUT_SECS` for sandbox sessions. Values must be whole seconds from 1 to 86400. The flag takes precedence. Timeout stops the command, discards edits and returns 124. Comparisons record 124 for that row and continue. Host commands and Git preparation are outside this timer.
 - Protection matches names only. Secrets embedded in other files or passed as arguments can still reach a command. Local copies, saves and diffs can contain sensitive files. Keep credentials out of the project. Abruptly killing Fon may leave a temporary checkout on disk.
 - Use trusted repositories, Git configuration and system tools. Fon runs its own Git operations on the host. System resources accessible to applications may remain visible. There are no comprehensive CPU, memory or disk quotas. Sandbox output is text capped at 64 KiB per stream. The sandboxed demo checks source text only.
@@ -119,7 +129,7 @@ Select A with ↑ and press Tab to inspect its results. Switch to B and press Ta
 | Keys | Action |
 | --- | --- |
 | F2 | Choose a language, Enter to confirm or Esc to cancel |
-| F10 | Local diagnosis and one-shot advice in Smart Sandbox (Studio Advanced) |
+| F10 | Local diagnosis and one-shot advice from the task editor, results or Advanced |
 | F3 | Enable the offline sandbox for the rest of the session |
 | ↑ / ↓ · Tab | Select a workspace and switch between changes and check results |
 | V | Toggle demo explanations and original text |
@@ -137,7 +147,7 @@ Put `fon` on your PATH and start at the root of a clean, committed Git repositor
 
 The view reflects the last refresh. Checks run sequentially and retain up to 64 KiB per output stream in memory. In host mode, exiting stops the direct child only. Review large patches (over 512 KiB or 20,000 lines) separately with `fon diff`. If the patch changes after review, Fon stops the write.
 
-For the simpler Git-only example, run `fon demo --choose`.
+For the simpler local example, run `fon demo --choose`.
 
 ## Save and load
 
@@ -149,9 +159,9 @@ fon agents
 fon agent B codex
 ```
 
-- Each save under `.fon/saves` records the base commit, Git-visible file changes and the expected Git tree ID. Repeated titles create separate saves. Use the numeric ID to disambiguate them.
-- Loading always creates a new workspace. Fon verifies its Git tree before exposing it. Git's normal line-ending rules apply. Files ignored on addition, staging state, running processes and conversations stay outside the save.
-- The original repository must still contain the base commit. A dirty or newer original allows you to load old saves but prevents applying them. Back up the project and `.fon` together.
+- Native saves require the manifests and objects under `.fon/native`. Each Git save under `.fon/saves` records the base commit, Git-visible file changes and the expected Git tree ID. Repeated titles create separate saves. Use the numeric ID to disambiguate them.
+- Loading always creates a new workspace. Fon verifies the saved tree before exposing it. Git's normal line-ending rules apply. Files ignored on addition, staging state, running processes and conversations stay outside the save.
+- Keep the original base commit or the local snapshot in `.fon/bases`. After the original changes you can load earlier saves for review. Applying edits requires a matching starting point. Back up the project and `.fon` together.
 - Home remembers five recent projects in addition to favorites. Settings live in `%LOCALAPPDATA%\fon` or `$XDG_STATE_HOME/fon` (default `~/.local/state/fon`). Set `FON_STATE_DIR` to use another absolute directory. Alpha.6 stores paths, favorites and selected copy names in `projects.tsv`. It imports the older `recent.txt` when the new file is absent and leaves the old file intact. Del forgets only the current version's entry and leaves project files alone.
 
 ## Compare two assistant sessions from the command line
@@ -197,14 +207,14 @@ fon compare --json A B -- cargo test
 
 ## What stays local
 
-- Each copy lives at `.fon/tasks/NAME/work` with its own Git data. Budget disk space for each checkout. Keep `.fon` out of commits and back it up before removing ignored files.
+- Copies live in `.fon/tasks/NAME/work`. Git copies carry their own Git data. Budget disk space for each checkout. Keep `.fon` out of commits and back it up before removing ignored files.
 - Git-tracked secrets are copied too. New ignored files, empty directories, staging state, branch history, processes and conversations do not transfer. Git may retain unreferenced objects in a copy after a diff.
 - Use ordinary Git repositories. Submodules, nested repositories, LFS and sparse checkouts are outside this preview. Do not change branches, rewrite the base, or run concurrent writers while using Fon.
 - A check runs the code in that copy. Review changes to the tests themselves before accepting results. Fon cannot undo external effects.
 
 ## Build and contribute
 
-Git and Rust 1.85+ are required. The dashboard uses Ratatui for layout and Crossterm for terminal input. Cargo downloads dependencies on the first build.
+Build with Rust 1.85+. The full test suite also needs Git. The dashboard uses Ratatui for layout and Crossterm for terminal input. Cargo downloads dependencies on the first build.
 
 ```sh
 cargo build --release --locked

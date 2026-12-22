@@ -51,7 +51,12 @@ pub fn compare(root: &Path, args: &[&str], policy: Policy) -> Result<Vec<Option<
                     .map_err(|e| format!("{name} · {}: {e}", argv[0]))?;
             Some(status.code().unwrap_or(-1))
         };
-        let stats = git::stats(&task.work(), base)?;
+        let stats = if task.native() {
+            let (before, after) = task.trees()?;
+            before.diff(&after)?.1
+        } else {
+            git::stats(&task.work(), base)?
+        };
         rows.push(Row {
             name,
             stats,

@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.0-alpha.9](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.9) · Folder snapshots and isolated Codex · 2026-12-22
+
+- Use native file snapshots for ordinary folders and when Git is unavailable. Keep older Git copies and saves accessible with Git installed.
+- Run guided Codex inside bubblewrap with a fresh profile and a host-side Responses connector. Windows includes the matching Linux Fon helper for Ubuntu on WSL 2. Run `setup-codex.cmd` to fetch and verify the optional upstream tools. Shell commands have no direct network access.
+- Confirm each turn separately. F6 selects fresh context or the last reply. The separate Advanced interactive CLI still uses host permissions and requires explicit consent.
+- Include tested offline cancellation, conflict, binary save, ignored-file and sandbox checks. No automatic fallback to external assistants.
+
+## 0.1.0-alpha.8 · Local preview included in alpha.9 · 2026-12-22
+
+- Open Studio by default in a terminal. Browse to a plain folder, press N to create a project, or start from an existing Git working tree with local edits.
+- Keep a private starting point in `.fon/bases` without staging or committing in the original project. Recheck the source before work and writeback. Press C after applying to start the next task.
+- Show UTF-8 filenames during review. Block common credential literals in Studio prompts and refuse writes to known sensitive paths.
+- Open Smart Sandbox with F10 on the task and results screens. Distinguish missing tools, offline dependencies and whitespace checks from a successful test run.
+
 ## [0.1.0-alpha.7](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.7) · Guided Studio · 2026-12-21
 
 - Open a project, describe a task, and review a Codex turn in Studio. Reuse verified chat history, request a stop, refine, restore the last automatic save, or explicitly apply reviewed edits.

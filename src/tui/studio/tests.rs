@@ -1,5 +1,6 @@
 use super::super::{Policy, demo};
 use super::*;
+use crate::git;
 use crossterm::event::KeyCode::*;
 use ratatui::{Terminal, backend::TestBackend};
 use std::fs;
@@ -12,6 +13,118 @@ fn render(desk: &mut Desk, w: u16, h: u16) -> String {
 
 fn studio() -> Access {
     Access::studio(Policy::Host).unwrap()
+}
+
+#[test]
+fn folder_starts_without_a_commit_and_can_continue_after_writeback() {
+    let dir = crate::demo::create_temp_project("next-task").unwrap();
+    let root = dir.join("新起点");
+    fs::create_dir(&root).unwrap();
+    let mut history = Projects::read(Some(dir.join("state")));
+    let d = Desk::new(&root, studio(), &history, false).unwrap();
+    assert!(d.local);
+    history.remember(&root, &d.name).unwrap();
+    let first = d.current().unwrap();
+    fs::write(first.work().join("hello.txt"), "hello\n").unwrap();
+    let mut d = Desk::new(&root, studio(), &history, false).unwrap();
+    assert_eq!(d.page, Page::Results);
+    assert_eq!(d.name, "A");
+    d.key(Enter, &mut history).unwrap();
+    render(&mut d, 100, 25);
+    d.key(Char('y'), &mut history).unwrap();
+    assert_eq!(d.page, Page::Applied);
+    d.key(Char('c'), &mut history).unwrap();
+    assert_eq!(d.page, Page::Write);
+    assert_ne!(d.name, "A");
+    assert!(d.patch.is_empty());
+    assert_eq!(
+        fs::read_to_string(d.current().unwrap().work().join("hello.txt"))
+            .unwrap()
+            .trim(),
+        "hello"
+    );
+    assert_eq!(history.items[0].selected, d.name);
+    assert!(!root.join(".git").exists());
+    assert!(first.work().exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn guided_diagnosis_is_scoped_to_this_turn_and_never_inherits_a_prompt() {
+    let root = demo::project().unwrap();
+    let mut history = Projects::default();
+    let mut d = Desk::new(&root, studio(), &history, false).unwrap();
+    d.agent = Agent::Codex(root.join("codex"));
+    d.insert("sk-example-fixture-only");
+    d.key(Enter, &mut history).unwrap();
+    assert!(d.page == Page::Write && !d.notice.is_empty() && d.job.is_none());
+    d.prompt.clear();
+    d.cursor = 0;
+    d.insert("PRIVATE_TASK");
+    render(&mut d, 60, 16);
+    let button = d.controls.click(Target::Key(F(10)));
+    assert_eq!(d.controls.hit(button), Some(Target::Key(F(10))));
+    d.key(F(10), &mut history).unwrap();
+    d.insert("question");
+    d.key(Enter, &mut history).unwrap();
+    d.key(Char('y'), &mut history).unwrap();
+    let text = render(&mut d, 100, 30);
+    assert!(text.contains("question") && !text.contains("PRIVATE_TASK"));
+    d.key(Esc, &mut history).unwrap();
+    d.key(Esc, &mut history).unwrap();
+    assert_eq!(d.prompt, "PRIVATE_TASK");
+    assert!(d.job.is_none());
+    d.change_page(Page::Results);
+    d.outcome = Some(job::Outcome {
+        summary: "PRIVATE_SUMMARY".into(),
+        check: "PRIVATE_CMD".into(),
+        finding: smart::Finding::MissingDependency,
+        log: "PRIVATE_LOG".into(),
+    });
+    d.key(F(10), &mut history).unwrap();
+    let preview = render(&mut d, 90, 25);
+    assert!(preview.contains(smart::Finding::MissingDependency.label()));
+    d.key(Enter, &mut history).unwrap();
+    let preview = render(&mut d, 90, 25);
+    assert!(!preview.contains("PRIVATE_"));
+    d.key(F(3), &mut history).unwrap();
+    assert!(d.coach.is_none() && !d.access.can_request_network);
+    d.key(F(10), &mut history).unwrap();
+    d.key(Enter, &mut history).unwrap();
+    assert!(!render(&mut d, 90, 25).contains("api.openai.com"));
+    assert!(Save::list(&root).unwrap().is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_plain_folder_only_reports_whitespace_and_refuses_a_stale_task() {
+    let root = crate::demo::create_temp_project("plain-offline").unwrap();
+    let mut history = Projects::default();
+    let mut d = Desk::new(
+        &root,
+        Access::studio(Policy::Sandbox(Duration::from_secs(5))).unwrap(),
+        &history,
+        false,
+    )
+    .unwrap();
+    d.key(Enter, &mut history).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while d.job.is_some() {
+        assert!(std::time::Instant::now() < deadline);
+        d.poll();
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let result = d.outcome.as_ref().expect("completed offline check");
+    assert_eq!(result.finding, smart::Finding::Whitespace);
+    let text = render(&mut d, 100, 27);
+    assert!(text.contains(smart::Finding::Whitespace.label()));
+    assert!(!text.contains(smart::Finding::Passed.label()));
+    d.key(Char('c'), &mut history).unwrap();
+    fs::write(root.join("changed"), "user\n").unwrap();
+    assert!(d.key(Enter, &mut history).is_err());
+    assert!(d.job.is_none());
+    assert_eq!(Save::list(&root).unwrap().len(), 1);
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -164,7 +277,7 @@ fn sandbox_guided_demo_refine_and_restore_only_one_turn() {
         }
         assert_eq!(desk.page, Page::Results);
         let result = desk.outcome.as_ref().expect("demo outcome");
-        assert!(result.passed, "{}", result.log);
+        assert_eq!(result.finding, smart::Finding::Passed, "{}", result.log);
         assert_eq!(Save::list(&root).unwrap().len(), turn);
         assert_eq!(desk.can_refine(), turn == 1);
         assert!(git::clean_head(&root).is_ok());

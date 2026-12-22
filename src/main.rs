@@ -7,11 +7,13 @@ mod connector;
 mod demo;
 mod execution;
 mod git;
+mod native;
 mod protection;
 mod relay;
 mod sandbox;
 mod save;
 mod settings;
+mod snapshot;
 mod tui;
 mod workspace;
 
@@ -31,10 +33,10 @@ fn help() {
     println!(
         "{}",
         tr(
-            "Fon · Try changes in local Git workspaces
+            "Fon · Try changes in a copy of your project
 
   fon home [FOLDER]                Open the project picker or a project
-  fon studio [FOLDER]              Describe a task, review results, F1 Advanced
+  fon studio [FOLDER]              Open a folder, describe a task, review results
   fon lang [en|zh]                 Show or save the language. F2 opens the language picker.
   fon save A TITLE                 Save A's files, including Git-visible new files
   fon saves                        List saves, newest first
@@ -47,7 +49,7 @@ fn help() {
   fon tui [-- COMMAND ...]         Review workspaces and optional check results
   fon tui --demo                    Open the interactive shipping example
   fon demo [--choose]              Try two edits in a temporary project
-  fon new A                        Copy the current clean commit
+  fon new A                        Copy a folder or a clean Git project
   fon run A -- COMMAND [ARGS...]   Run a trusted program in A
   fon fork A B                     Copy A including in-progress changes
   fon list [--json]                List workspaces and base commits
@@ -64,10 +66,10 @@ Timeout per sandbox command: 300 s by default. FON_TIMEOUT_SECS accepts 1–8640
 --timeout also enables the sandbox. Timeout discards edits and returns 124.
 Also works with agent, compare, home and tui. FON_SANDBOX=1 enables it too.
 Without a sandbox, programs have host permissions. FON_LANG overrides saved language.",
-            "Fon · 在 Git 项目副本里试验
+            "Fon · 在项目副本里试验
 
   fon home [目录]                  打开项目首页或指定的项目
-  fon studio [目录]                输入需求，查看成果，F1 高级工具
+  fon studio [目录]                打开普通文件夹或 Git 项目，输入需求，查看成果
   fon lang [en|zh]                 查看或设置语言。界面中按 F2 选择语言
   fon save A 名称                  保存 A 的文件进度
   fon saves                        查看存档，最新的在前
@@ -80,7 +82,7 @@ Without a sandbox, programs have host permissions. FON_LANG overrides saved lang
   fon tui [-- 程序 参数...]         打开工作区面板，可附加测试命令
   fon tui --demo                    打开包邮规则的交互演示
   fon demo [--choose]              在临时项目体验，可自己选 A 或 B
-  fon new A                        从当前干净的 Git 提交创建副本 A
+  fon new A                        从文件夹或干净的 Git 项目创建副本 A
   fon run A -- 程序 [参数...]      在 A 里运行可信程序
   fon fork A B                     把 A 当前的文件改动带到副本 B
   fon list [--json]                列出副本、路径和起点
@@ -163,10 +165,14 @@ fn run() -> Result<u8> {
         })
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let args: Vec<_> = args.iter().map(String::as_str).collect();
+    if let ["__codex-bridge"] = args.as_slice() {
+        codex::bridge::guest()?;
+        return Ok(0);
+    }
     let (policy, args) = sandbox::Policy::parse(&args)?;
     match args {
         [] if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() => {
-            tui::home(&root, None, policy)?
+            tui::home(&root, None, tui::Access::studio(policy)?)?
         }
         ["home"] => tui::home(&root, None, policy)?,
         ["home", folder] if *folder != "--help" => tui::home(&root, Some(folder), policy)?,
@@ -294,8 +300,8 @@ fn run() -> Result<u8> {
                     )
                 } else {
                     tr(
-                        "Applied. Review with 'git status' and 'git diff'. Nothing was staged or committed.",
-                        "已写回。请用 git status 和 git diff 检查，尚未暂存或提交。",
+                        "Applied. Review the files in your project.",
+                        "已写回。请在原项目中查看文件。",
                     )
                 }
             );

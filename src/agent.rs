@@ -34,6 +34,25 @@ fn executable(path: &Path) -> bool {
     }
 }
 
+pub fn isolated_codex() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let tools = env::current_exe().ok()?.with_file_name("linux");
+        let system = PathBuf::from(env::var_os("SystemRoot")?).join("System32/wsl.exe");
+        if !system.is_file()
+            || ["fon", "bwrap", "codex", "rg"]
+                .iter()
+                .any(|name| !tools.join(name).is_file())
+        {
+            return None;
+        }
+        Some(tools.join("codex"))
+    }
+    #[cfg(not(windows))]
+    {
+        resolve("codex")
+    }
+}
 pub fn resolve(program: &str) -> Option<PathBuf> {
     let cmd = Path::new(program);
     if cmd.is_absolute() {

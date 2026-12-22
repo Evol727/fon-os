@@ -41,6 +41,10 @@ enum Page {
         project: Option<PathBuf>,
     },
     Input(String),
+    New {
+        parent: PathBuf,
+        value: String,
+    },
     Locate {
         value: String,
         index: usize,
@@ -61,6 +65,10 @@ fn containing_project(dir: &Path) -> Option<PathBuf> {
     dir.ancestors()
         .find(|folder| folder.join(".git").exists())
         .map(Path::to_owned)
+}
+
+fn can_open(path: &Path, guided: bool) -> bool {
+    path.join(".git").exists() || (guided && path.is_dir() && containing_project(path).is_none())
 }
 
 struct Home {
@@ -187,6 +195,29 @@ impl Home {
             }
             return Ok(None);
         }
+        if let Page::New { parent, value } = &mut self.page {
+            match key {
+                Esc => {
+                    let parent = parent.clone();
+                    let selected = self.index;
+                    self.browse(parent)?;
+                    if let Page::Folders { items, .. } = &self.page {
+                        self.index = selected.min(items.len());
+                    }
+                }
+                Backspace => {
+                    value.pop();
+                }
+                Char(c) => append(value, &c.to_string(), 101),
+                Enter => {
+                    let path = crate::snapshot::create_folder(parent, value)?;
+                    self.page = Page::Input(path.to_string_lossy().into_owned());
+                    return Ok(Some(Choice::Open(path)));
+                }
+                _ => (),
+            }
+            return Ok(None);
+        }
         if let Page::Input(value) | Page::Locate { value, .. } = &mut self.page {
             match key {
                 Esc => self.start(),
@@ -207,7 +238,7 @@ impl Home {
                         )
                         .into());
                     }
-                    if path.join(".git").exists() {
+                    if can_open(&path, self.access.guided) {
                         return Ok(Some(Choice::Open(path)));
                     }
                     if matches!(self.page, Page::Locate { .. }) {
@@ -287,12 +318,23 @@ impl Home {
                                 }
                                 .into();
                             }
-                            (Enter, Item::Browse) => self.browse(self.browse_start())?,
+                            (Enter, Item::Browse) => {
+                                self.browse(self.browse_start())?;
+                                if let (true, Page::Folders { items, .. }, Some(recent)) =
+                                    (self.access.guided, &self.page, self.projects.items.first())
+                                {
+                                    if let Some(i) = items.iter().position(|p| p == &recent.path) {
+                                        self.index = i + 1;
+                                    }
+                                }
+                            }
                             (Enter, Item::Paste) => self.page = Page::Input(String::new()),
                             (Enter, Item::Demo) => return Ok(Some(Choice::Demo)),
                             (Enter, Item::Project(i)) => {
                                 let path = self.projects.items[i].path.clone();
-                                if !path.join(".git").exists() {
+                                if !path.join(".git").exists()
+                                    && !(self.access.guided && path.join(".fon/tasks").is_dir())
+                                {
                                     self.page = Page::Locate {
                                         value: String::new(),
                                         index: i,
@@ -314,6 +356,12 @@ impl Home {
                         items,
                         project,
                     } => match key {
+                        Char('n') if self.access.guided && project.is_none() => {
+                            self.page = Page::New {
+                                parent: dir.clone(),
+                                value: String::new(),
+                            };
+                        }
                         Esc => self.start(),
                         Left | Backspace => {
                             if let Some(parent) = dir.parent() {
@@ -332,22 +380,32 @@ impl Home {
                                 if let Some(root) = project {
                                     return Ok(Some(Choice::Open(root.clone())));
                                 }
+                                if self.access.guided && key == Enter {
+                                    return Ok(Some(Choice::Open(dir.clone())));
+                                }
                                 let path = dir.clone();
                                 self.browse(path)?;
-                                if matches!(self.page, Page::Folders { project: None, .. }) {
+                                if !self.access.guided
+                                    && matches!(self.page, Page::Folders { project: None, .. })
+                                {
                                     self.notice=tr("No Git project here. Select a Git folder or go up (←).","这里没有 Git 项目。请选带 Git 标记的目录，或按 ← 返回上级。").into();
                                 }
                                 return Ok(None);
                             }
                             let path = items[self.index - 1].clone();
-                            if key == Enter && path.join(".git").exists() {
+                            if key == Enter
+                                && (path.join(".git").exists()
+                                    || (self.access.guided && path.join(".fon/tasks").is_dir()))
+                            {
                                 return Ok(Some(Choice::Open(path)));
                             }
                             self.browse(path)?
                         }
                         _ => cycle(&mut self.index, items.len() + 1, key),
                     },
-                    Page::Input(_) | Page::Locate { .. } | Page::Health => unreachable!(),
+                    Page::Input(_) | Page::Locate { .. } | Page::New { .. } | Page::Health => {
+                        unreachable!()
+                    }
                 }
             }
         }
@@ -894,6 +952,13 @@ impl Home {
                                 "Git",
                                 false,
                             ),
+                            None if self.access.guided => row(
+                                i,
+                                y,
+                                tr("Use this folder", "用当前文件夹开始"),
+                                tr("Local snapshot", "本地快照"),
+                                false,
+                            ),
                             None => row(
                                 i,
                                 y,
@@ -911,6 +976,8 @@ impl Home {
                             &name,
                             if p.join(".git").exists() {
                                 "Git"
+                            } else if self.access.guided && p.join(".fon/tasks").is_dir() {
+                                "Fon"
                             } else {
                                 "›"
                             },
@@ -924,11 +991,54 @@ impl Home {
                     3,
                     Line::from(tail(&safe(&dir.to_string_lossy()), width)).fg(BLUE),
                 );
+                if self.access.guided && project.is_none() {
+                    &[
+                        (Enter, tr("Enter Open", "回车 打开")),
+                        (Char('n'), tr("N New project", "N 新建项目")),
+                        (Left, tr("← Up", "← 上级")),
+                        (Esc, tr("Esc Back", "Esc 返回")),
+                    ]
+                } else {
+                    &[
+                        (Enter, tr("Enter Open", "回车 打开")),
+                        (Left, tr("← Parent", "← 上级")),
+                        (Char('p'), tr("P Path", "P 路径")),
+                        (Esc, tr("Esc Back", "Esc 返回")),
+                    ]
+                }
+            }
+            Page::New { parent, value } => {
+                at(
+                    f,
+                    inside,
+                    3,
+                    Line::from(tail(&safe(&parent.to_string_lossy()), width)).fg(BLUE),
+                );
+                at(
+                    f,
+                    inside,
+                    5,
+                    Line::from(tr("Name your new project", "给新项目起个名字")).bold(),
+                );
+                at(
+                    f,
+                    inside,
+                    7,
+                    Line::from(format!("› {}_", tail(value, width - 4))).fg(MINT),
+                );
+                at(
+                    f,
+                    inside,
+                    9,
+                    Line::from(tr(
+                        "Create an empty folder here. No Git setup needed.",
+                        "在上方目录新建空文件夹，无需初始化 Git。",
+                    ))
+                    .fg(DIM),
+                );
                 &[
-                    (Enter, tr("Enter Open", "回车 打开")),
-                    (Left, tr("← Parent", "← 上级")),
-                    (Char('p'), tr("P Path", "P 路径")),
-                    (Esc, tr("Esc Back", "Esc 返回")),
+                    (Enter, tr("Enter Create and open", "回车 创建并打开")),
+                    (Esc, tr("Esc Cancel", "Esc 取消")),
                 ]
             }
             Page::Input(value) | Page::Locate { value, .. } => {
@@ -969,10 +1079,17 @@ impl Home {
                     f,
                     inside,
                     9,
-                    Line::from(tr(
-                        "A local Git repository with at least one commit.",
-                        "请使用至少有一次提交的本地 Git 项目。",
-                    ))
+                    Line::from(if self.access.guided {
+                        tr(
+                            "Choose a trusted local folder. No commits needed.",
+                            "选择可信的本地文件夹即可，空目录也可以。",
+                        )
+                    } else {
+                        tr(
+                            "A local Git repository with at least one commit.",
+                            "请使用至少有一次提交的本地 Git 项目。",
+                        )
+                    })
                     .fg(DIM),
                 );
                 if locating {
@@ -990,6 +1107,14 @@ impl Home {
         };
         let hint = if self.notice.is_empty() {
             match self.page {
+                Page::Folders { project: None, .. } if self.access.guided => tr(
+                    "Choose a folder. Fon keeps local copies in .fon.",
+                    "选择项目文件夹。副本和存档会保存在 .fon 里。",
+                ),
+                Page::New { .. } => tr(
+                    "Existing folders are never replaced.",
+                    "不会覆盖已有文件夹。",
+                ),
                 Page::Folders { project: None, .. } => tr(
                     "Select a Git folder. Use ← to go up.",
                     "请选择带 Git 标记的目录，按 ← 返回上级。",
@@ -1100,10 +1225,17 @@ impl Home {
                     Event::Paste(text)
                         if !small && !self.language.open() && self.failed.is_none() =>
                     {
-                        if !matches!(self.page, Page::Input(_) | Page::Locate { .. }) {
+                        if !matches!(
+                            self.page,
+                            Page::Input(_) | Page::Locate { .. } | Page::New { .. }
+                        ) {
                             self.page = Page::Input(String::new());
                         }
-                        if let Page::Input(value) | Page::Locate { value, .. } = &mut self.page {
+                        if let Page::New { value, .. } = &mut self.page {
+                            append(value, &text, 101)
+                        } else if let Page::Input(value) | Page::Locate { value, .. } =
+                            &mut self.page
+                        {
                             append(value, &text, 4096);
                         }
                     }
@@ -1130,7 +1262,7 @@ pub fn home(cwd: &Path, folder: Option<&str>, access: impl Into<super::Access>) 
     let mut next = folder.map(|s| Choice::Open(cwd.join(s)));
     if let Some(Choice::Open(path)) = &next {
         ui.page = Page::Input(path.to_string_lossy().into_owned());
-        if path.is_dir() && !path.join(".git").exists() {
+        if path.is_dir() && !can_open(path, ui.access.guided) {
             match ui.browse(path.clone()) {
                 Ok(()) => next = None,
                 Err(err) => {
@@ -1152,14 +1284,12 @@ pub fn home(cwd: &Path, folder: Option<&str>, access: impl Into<super::Access>) 
         };
         let result = match choice {
             Choice::Exit => return Ok(()),
-            _ if ui.health.git.is_none() => Err(tr(
-                "Install Git on PATH first. F1 for setup.",
-                "请先安装 Git 并加入 PATH。按 F1 查看环境。",
-            )
-            .into()),
             Choice::Demo if ui.access.guided => super::studio::demo(&mut ui.access),
             Choice::Demo => project(cwd, true, &[], Some(&mut ui.projects), &mut ui.access),
-            Choice::Open(path) => git::head(&path).and_then(|_| {
+            Choice::Open(path) => (|| {
+                if !ui.access.guided && path.join(".git").exists() && ui.health.git.is_some() {
+                    git::head(&path)?;
+                }
                 if let Page::Locate { index, .. } = ui.page {
                     ui.projects.relocate(index, &path)?;
                     ui.page = Page::Input(path.to_string_lossy().into_owned());
@@ -1169,7 +1299,7 @@ pub fn home(cwd: &Path, folder: Option<&str>, access: impl Into<super::Access>) 
                 } else {
                     project(&path, false, &[], Some(&mut ui.projects), &mut ui.access)
                 }
-            }),
+            })(),
         };
         if let Some(path) = attempted {
             if ui.handle_open(path, result) {
@@ -1210,7 +1340,7 @@ mod tests {
     }
 
     #[test]
-    fn enter_stays_in_plain_directories_and_offers_the_containing_project() {
+    fn enter_offers_plain_directories_and_the_containing_project() {
         let root = crate::demo::create_temp_project("picker").unwrap();
         let repo = root.join("工程");
         let child = repo.join("src");
@@ -1223,7 +1353,7 @@ mod tests {
         assert!(!screen.contains(tr("Describe task", "说出需求")));
         assert!(!screen.contains(tr("Work in a copy.", "自动准备副本和存档")));
         ui.key(KeyCode::Enter).unwrap();
-        assert!(ui.key(KeyCode::Enter).unwrap().is_none());
+        assert!(matches!(ui.key(KeyCode::Enter).unwrap(),Some(Choice::Open(p)) if p==root));
         assert!(matches!(&ui.page,Page::Folders{dir,..} if dir==&root));
         ui.key(KeyCode::Down).unwrap();
         ui.key(KeyCode::Right).unwrap();
@@ -1243,6 +1373,46 @@ mod tests {
         );
         let key = ui.mouse(ui.controls.click(Target::Row(0))).unwrap();
         assert!(matches!(ui.key(key).unwrap(),Some(Choice::Open(p)) if p==repo));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn create_or_resume_a_project_without_git_setup() {
+        let root = crate::demo::create_temp_project("picker-new").unwrap();
+        let mut ui = picker(&root);
+        ui.browse(root.clone()).unwrap();
+        let mut term = Terminal::new(TestBackend::new(60, 16)).unwrap();
+        term.draw(|f| ui.draw(f)).unwrap();
+        let key = ui
+            .mouse(ui.controls.click(Target::Key(KeyCode::Char('n'))))
+            .unwrap();
+        ui.key(key).unwrap();
+        for c in "../sibling".chars() {
+            ui.key(KeyCode::Char(c)).unwrap();
+        }
+        assert!(ui.key(KeyCode::Enter).is_err());
+        ui.key(KeyCode::Esc).unwrap();
+        ui.key(KeyCode::Char('N')).unwrap();
+        for c in "我的 Fon QPD".chars() {
+            ui.key(KeyCode::Char(c)).unwrap();
+        }
+        let Some(Choice::Open(project)) = ui.key(KeyCode::Enter).unwrap() else {
+            panic!()
+        };
+        assert_eq!(project, root.join("我的 Fon QPD"));
+        assert!(!project.join(".git").exists());
+        assert!(crate::snapshot::create_folder(&root, "我的 Fon QPD").is_err());
+        crate::workspace::ensure_storage(&project).unwrap();
+        ui.projects = Projects::read(Some(root.join("prefs")));
+        ui.projects.remember(&project, "A").unwrap();
+        ui.start();
+        assert!(matches!(ui.key(KeyCode::Enter).unwrap(), Some(Choice::Open(p)) if p==project));
+        ui.start();
+        ui.key(KeyCode::Char('P')).unwrap();
+        for c in "我的 Fon QPD".chars() {
+            ui.key(KeyCode::Char(c)).unwrap();
+        }
+        assert!(matches!(ui.key(KeyCode::Enter).unwrap(),Some(Choice::Open(p)) if p==project));
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -230,20 +230,6 @@ fn job() -> io::Result<OwnedHandle> {
     }
 }
 
-/// Track descendants for cancellation of a host process. This provides
-/// lifecycle management only, not an AppContainer or an access boundary.
-pub fn track_process(child: &std::process::Child) -> io::Result<OwnedHandle> {
-    let group = job()?;
-    // SAFETY: both live handles remain owned by their callers across this call.
-    unsafe {
-        check(AssignProcessToJobObject(
-            group.as_raw_handle(),
-            child.as_raw_handle(),
-        ))?
-    };
-    Ok(group)
-}
-
 pub struct Child {
     job: OwnedHandle,
     process: OwnedHandle,

@@ -46,27 +46,30 @@ pub fn show(interactive: bool, policy: crate::sandbox::Policy) -> Result<()> {
         tr("Two attempts, one patch", "两种方案，选一份改动"),
         root.display()
     );
-    git::output(git::command(&root).args(["init", "-q"]))?;
+
     let file = root.join("app.ini");
     let original = "name=demo\ndebug=true\n";
     fs::write(&file, original)?;
-    git::output(git::command(&root).args(["add", "app.ini"]))?;
-    git::output(git::command(&root).args([
-        "-c",
-        "user.name=Fon Demo",
-        "-c",
-        "user.email=demo@example.invalid",
-        "commit",
-        "--no-gpg-sign",
-        "-qm",
-        "Start",
-    ]))?;
+    if crate::native::available_git() {
+        git::output(git::command(&root).args(["init", "-q"]))?;
+        git::output(git::command(&root).args(["add", "app.ini"]))?;
+        git::output(git::command(&root).args([
+            "-c",
+            "user.name=Fon Demo",
+            "-c",
+            "user.email=demo@example.invalid",
+            "commit",
+            "--no-gpg-sign",
+            "-qm",
+            "Start",
+        ]))?;
+    }
 
     println!(
         "{}",
         tr(
-            "Goal: rename the app to Fon and turn debug mode off.\nPreset edits in a temporary Git project. No AI connection.",
-            "任务：把应用改名为 Fon，同时关闭调试模式。\n这是临时 Git 项目中的预设改动，无需 AI 账号。"
+            "Goal: rename the app to Fon and turn debug mode off.\nPreset edits in a temporary project. No AI connection.",
+            "任务：把应用改名为 Fon，同时关闭调试模式。\n这是临时项目中的预设改动，无需 AI 账号。"
         )
     );
     let a = Task::create(&root, "A", None)?;
@@ -96,7 +99,7 @@ pub fn show(interactive: bool, policy: crate::sandbox::Policy) -> Result<()> {
             "在两份副本里做同一个检查，看看调试模式是否已关闭。"
         )
     );
-    let check: &[&str] = if cfg!(windows) && matches!(policy, crate::sandbox::Policy::Sandbox(_)) {
+    let check: &[&str] = if cfg!(windows) {
         &[
             "A",
             "B",
@@ -111,9 +114,7 @@ pub fn show(interactive: bool, policy: crate::sandbox::Policy) -> Result<()> {
             "A",
             "B",
             "--",
-            "git",
             "grep",
-            "--no-index",
             "-q",
             "-F",
             "debug=false",

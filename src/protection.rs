@@ -14,6 +14,9 @@ pub fn sensitive(name: &str) -> bool {
     matches!(
         name,
         ".ssh"
+            | ".codex"
+            | ".claude"
+            | ".gemini"
             | ".gnupg"
             | ".aws"
             | ".azure"
@@ -62,6 +65,31 @@ pub fn sensitive(name: &str) -> bool {
     ]
     .iter()
     .any(|ext| name.ends_with(ext))
+}
+
+// Match values, not discussions of credentials. This is a local typo guard,
+// not a general secret scanner or a guarantee about what a CLI may read.
+pub(crate) fn credential_literal(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("-----begin ") && lower.contains("private key-----") {
+        return true;
+    }
+    let mut bearer = false;
+    for word in lower
+        .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_' | '.'))
+        .filter(|w| !w.is_empty())
+    {
+        if word.len() >= 16
+            && (bearer
+                || ["sk-", "ghp_", "github_pat_", "xoxb-", "akia", "eyjh"]
+                    .iter()
+                    .any(|prefix| word.starts_with(prefix)))
+        {
+            return true;
+        }
+        bearer = word == "bearer";
+    }
+    false
 }
 
 pub(crate) fn sensitive_text(text: &str) -> bool {
@@ -129,6 +157,22 @@ impl Rules {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn masks_values_without_blocking_a_question_about_credentials() {
+        assert!(!credential_literal(
+            "帮我给 API key 设置页写测试，密码框显示星号。"
+        ));
+        assert!(!credential_literal("Explain the sk- prefix."));
+        for sample in [
+            "key=sk-exampleABCDEFGHIJKLMN",
+            "Authorization: Bearer abcdefghijklmnop",
+            "我的 ghp_abcdefghijklmnop",
+            "-----BEGIN RSA PRIVATE KEY-----",
+        ] {
+            assert!(credential_literal(sample));
+        }
+    }
 
     #[test]
     fn protects_components_case_insensitively() {

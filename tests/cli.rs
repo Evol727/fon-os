@@ -72,6 +72,58 @@ impl Drop for Project {
 }
 
 #[test]
+fn gitless_folder_round_trip_and_conflicts() {
+    for repository in [false, true] {
+        let p = Project::new("no git");
+        if !repository {
+            fs::remove_dir_all(p.0.join(".git")).unwrap();
+        }
+        let run = |args: &[&str]| p.command().env("PATH", "").args(args).output().unwrap();
+        fs::write(p.0.join(".env"), "private\n").unwrap();
+        fs::write(p.0.join("hidden.private"), "hidden\n").unwrap();
+        fs::write(p.0.join("blank"), []).unwrap();
+        ok(run(&["new", "A"]));
+        let a = p.work("A");
+        for n in [".env", "hidden.private", ".git", ".fon"] {
+            assert!(!a.join(n).exists(), "{n}")
+        }
+        assert!(!p.0.join(".fon/bases").exists());
+        fs::write(a.join("note.txt"), "first\n").unwrap();
+        fs::remove_file(a.join("blank")).unwrap();
+        fs::create_dir(a.join("目录")).unwrap();
+        fs::write(a.join("目录/blank"), []).unwrap();
+        fs::write(a.join("目录/binary"), [0, 7, 255]).unwrap();
+        ok(run(&["save", "A", "stage"]));
+        ok(run(&["fork", "A", "B"]));
+        assert!(ok(run(&["diff", "A", "B"])).trim().is_empty());
+        fs::write(a.join("note.txt"), "second\n").unwrap();
+        let diff = ok(run(&["diff", "A", "B"]));
+        assert!(diff.contains("-second") && diff.contains("+first"));
+        ok(run(&["compare", "--json", "A", "B"]));
+        ok(run(&["load", "stage", "C"]));
+        assert_eq!(
+            fs::read(p.work("C").join("目录/binary")).unwrap(),
+            [0, 7, 255]
+        );
+        ok(run(&["apply", "C", "--check"]));
+        fs::write(p.0.join("note.txt"), "someone else\n").unwrap();
+        assert!(!run(&["apply", "C"]).status.success());
+        assert!(p.0.join("blank").exists());
+        fs::write(p.0.join("note.txt"), "original\n").unwrap();
+        ok(run(&["apply", "C"]));
+        assert_eq!(fs::read(p.0.join("note.txt")).unwrap(), b"first\n");
+        assert_eq!(fs::read(p.0.join("目录/binary")).unwrap(), [0, 7, 255]);
+        assert!(p.0.join("目录/blank").exists());
+        assert!(!p.0.join("blank").exists());
+        assert_eq!(p.0.join(".git").exists(), repository);
+        assert_eq!(fs::read(p.0.join(".env")).unwrap(), b"private\n");
+        if repository {
+            assert_eq!(p.git(&["diff", "--cached", "--name-only"]), "");
+        }
+    }
+}
+
+#[test]
 fn language_persists_across_launches_and_overrides_do_not_erase_it() {
     let p = Project::new("language");
     let state = p.0.join("user settings");
@@ -1058,6 +1110,55 @@ fn sandbox_timeout_discards_edits_and_continues_comparison() {
         "{out:?}"
     );
     assert!(ok(p.fon(&["diff", "A"])).is_empty());
+    assert_no_scratch(&p);
+}
+
+#[test]
+#[ignore = "needs Windows AppContainer or Linux bubblewrap with user namespaces"]
+fn sandbox_gitless_copy_accepts_only_safe_successful_edits() {
+    let p = Project::new("no-git-sandbox");
+    fs::remove_dir_all(p.0.join(".git")).unwrap();
+    ok(p.command()
+        .env("PATH", "")
+        .args(["new", "A"])
+        .output()
+        .unwrap());
+    let tools = p.0.join(".fon/tools-only");
+    fs::create_dir(&tools).unwrap();
+    #[cfg(unix)]
+    {
+        let bwrap = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|p| p.join("bwrap"))
+            .find(|p| p.is_file())
+            .unwrap();
+        std::os::unix::fs::symlink(bwrap, tools.join("bwrap")).unwrap();
+    }
+    #[cfg(windows)]
+    let tools = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+        .join("System32/WindowsPowerShell/v1.0");
+    let run = |win: &str, linux: &str| {
+        p.command()
+            .env("PATH", &tools)
+            .args(["--sandbox", "run", "A", "--"])
+            .args(script(win, linux))
+            .output()
+            .unwrap()
+    };
+    ok(run(
+        "[IO.File]::WriteAllText('note.txt','safe')",
+        "printf safe > note.txt",
+    ));
+    assert_eq!(fs::read(p.work("A").join("note.txt")).unwrap(), b"safe");
+    assert!(
+        !run(
+            "[IO.File]::WriteAllText('note.txt','bad');[IO.File]::WriteAllText('.env','x')",
+            "echo bad > note.txt; echo x > .env"
+        )
+        .status
+        .success()
+    );
+    assert_eq!(fs::read(p.work("A").join("note.txt")).unwrap(), b"safe");
+    assert_eq!(fs::read(p.0.join("note.txt")).unwrap(), b"original\n");
     assert_no_scratch(&p);
 }
 

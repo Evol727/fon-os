@@ -34,7 +34,7 @@ impl Health {
     pub fn detect() -> Self {
         Self {
             git: agent::resolve(if cfg!(windows) { "git.exe" } else { "git" }),
-            codex: agent::resolve("codex"),
+            codex: agent::isolated_codex(),
             sandbox: sandbox_prerequisites(),
         }
     }
@@ -49,7 +49,11 @@ impl Health {
         };
         Line::from(vec![
             tr("F1 Setup", "F1 环境检查").fg(BLUE).bold(),
-            status("Git", self.git.is_some()),
+            if self.git.is_some() {
+                status("Git", true)
+            } else {
+                tr("  Git optional", "  Git 可选").fg(DIM)
+            },
             status("Codex", self.codex.is_some()),
             if self.sandbox {
                 tr("  Sandbox ✓", "  沙箱 ✓").fg(MINT)
@@ -76,13 +80,13 @@ impl Health {
             4,
             Line::from(if self.git.is_some() {
                 tr(
-                    "Use a trusted Git project with at least one commit.",
-                    "打开可信的 Git 项目，需要至少一次提交。",
+                    "Git ready. Studio also opens plain folders.",
+                    "Git 已就绪。工作台也能打开普通文件夹。",
                 )
             } else {
                 tr(
-                    "Install Git on PATH. Restart to use projects or demo.",
-                    "项目与演示需要 Git。请安装并加入 PATH 后重开。",
+                    "Git optional. No Git on PATH. Folder snapshots ready.",
+                    "PATH 中未找到 Git，已启用文件快照。Git 可选。",
                 )
             })
             .fg(DIM),
@@ -94,13 +98,13 @@ impl Health {
             7,
             Line::from(if self.codex.is_some() {
                 tr(
-                    "Found on disk. No sign-in or network check.",
-                    "仅检测到程序，未验证账号或联网。",
+                    "Isolated mode uses FON_OPENAI_API_KEY, billed separately.",
+                    "隔离模式需要 FON_OPENAI_API_KEY，API 单独计费。",
                 )
             } else {
                 tr(
-                    "Optional. Install Codex CLI on PATH or try the demo.",
-                    "可选。安装 Codex CLI 并加入 PATH，或先试本地演示。",
+                    "Windows needs WSL Ubuntu and the Linux kit. Linux needs Codex and bwrap.",
+                    "Windows 需 WSL Ubuntu 和随附 Linux 工具，Linux 需 Codex 和 bwrap。",
                 )
             })
             .fg(DIM),
@@ -146,8 +150,8 @@ impl Health {
             area,
             11,
             Line::from(tr(
-                "You can save and load with Git alone.",
-                "只要有 Git 就能存档、读档，无需 AI 账号。",
+                "Save and load work offline without Git.",
+                "存档和读档可以离线使用，无需 Git 和 AI 账号。",
             ))
             .fg(DIM),
         );

@@ -53,6 +53,18 @@ pub fn output(cmd: &mut Command) -> Result<Vec<u8>> {
 }
 
 pub fn head(dir: &Path) -> Result<String> {
+    revision(dir)?.ok_or_else(|| {
+        tr(
+            "No valid HEAD. Make a first Git commit before creating a workspace.",
+            "没有可用的 Git 提交，请先提交一次。",
+        )
+        .into()
+    })
+}
+
+// An unborn branch is a supported Studio starting point. A failed Git
+// command (including an ownership error) must never select that fallback.
+pub fn revision(dir: &Path) -> Result<Option<String>> {
     if !dir.join(".git").try_exists()? {
         return Err(tr(
             "Run from a Git repository root, or try 'fon demo'.",
@@ -62,29 +74,40 @@ pub fn head(dir: &Path) -> Result<String> {
     }
     let result = run_git(command(dir).args(["rev-parse", "--verify", "--quiet", "HEAD"]))?;
     if result.status.code() == Some(1) && result.stderr.is_empty() {
-        return Err(tr(
-            "No valid HEAD. Make a first Git commit before creating a workspace.",
-            "没有可用的 Git 提交，请先提交一次。",
-        )
-        .into());
+        output(command(dir).args(["symbolic-ref", "-q", "HEAD"]))?;
+        return Ok(None);
     }
     if !result.status.success() {
         return Err(git_error(&result.stderr));
     }
-    Ok(String::from_utf8(result.stdout)?.trim().into())
+    Ok(Some(String::from_utf8(result.stdout)?.trim().into()))
+}
+
+pub fn pending(dir: &Path) -> Result<bool> {
+    Ok(!output(command(dir).args([
+        "--no-optional-locks",
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+        "-z",
+    ]))?
+    .is_empty())
 }
 
 pub fn clean_head(dir: &Path) -> Result<String> {
     let id = head(dir)?;
-    if !output(command(dir).args(["status", "--porcelain", "--untracked-files=all", "-z"]))?
-        .is_empty()
-    {
+    if pending(dir)? {
         return Err(tr(
             "Your project has pending changes. Check 'git status' and commit your work first.",
             "原项目有未提交的改动。请用 git status 检查并先提交。",
         )
         .into());
     }
+    check_index(dir)?;
+    Ok(id)
+}
+
+pub fn check_index(dir: &Path) -> Result<()> {
     if !output(command(dir).args(["ls-files", "--", ":(icase).fon"]))?.is_empty() {
         return Err(tr(
             "This project tracks the reserved .fon path.",
@@ -93,7 +116,7 @@ pub fn clean_head(dir: &Path) -> Result<String> {
         .into());
     }
     reject_gitlinks(command(dir).args(["ls-files", "--stage", "-z"]))?;
-    Ok(id)
+    Ok(())
 }
 
 fn reject_gitlinks(cmd: &mut Command) -> Result<()> {
@@ -176,34 +199,39 @@ fn sandbox_index(indexed: impl Fn() -> Command) -> Result<()> {
     if !visible.is_empty() {
         // A configured conversion program runs with host permissions. Refuse
         // these paths before staging, even if the rule predates this run.
-        let attrs = input(
-            indexed().args(["check-attr", "-z", "--stdin", "filter"]),
-            &visible,
-        )?;
-        if attrs
-            .split(|&b| b == 0)
-            .skip(2)
-            .step_by(3)
-            .any(|value| !matches!(value, b"unspecified" | b"unset"))
-        {
-            return Err(tr(
-                "Sandbox does not support Git filter attributes.",
-                "沙箱暂不支持使用 Git 过滤器的文件。",
-            )
-            .into());
-        }
-        input(
-            indexed().args([
-                "update-index",
-                "--add",
-                "--remove",
-                "--replace",
-                "-z",
-                "--stdin",
-            ]),
-            &visible,
-        )?;
+        stage_paths(indexed, &visible)?;
     }
+    Ok(())
+}
+
+pub fn stage_paths(indexed: impl Fn() -> Command, names: &[u8]) -> Result<()> {
+    let attrs = input(
+        indexed().args(["check-attr", "-z", "--stdin", "filter"]),
+        names,
+    )?;
+    if attrs
+        .split(|&b| b == 0)
+        .skip(2)
+        .step_by(3)
+        .any(|value| !matches!(value, b"unspecified" | b"unset"))
+    {
+        return Err(tr(
+            "Sandbox does not support Git filter attributes.",
+            "沙箱暂不支持使用 Git 过滤器的文件。",
+        )
+        .into());
+    }
+    input(
+        indexed().args([
+            "update-index",
+            "--add",
+            "--remove",
+            "--replace",
+            "-z",
+            "--stdin",
+        ]),
+        names,
+    )?;
     Ok(())
 }
 
@@ -297,6 +325,8 @@ pub fn import(work: &Path, base: &str, before: &str, source: &Path) -> Result<()
 fn diff(dir: &Path) -> Command {
     let mut cmd = command(dir);
     cmd.args([
+        "-c",
+        "core.quotePath=false",
         "diff",
         "--no-color",
         "--no-ext-diff",
@@ -433,7 +463,7 @@ fn git_error(stderr: &[u8]) -> Box<dyn std::error::Error> {
     format!("{label}{}{}", tr(" ", "\n"), detail.trim()).into()
 }
 
-fn input(cmd: &mut Command, bytes: &[u8]) -> Result<Vec<u8>> {
+pub fn input(cmd: &mut Command, bytes: &[u8]) -> Result<Vec<u8>> {
     use std::io::Write;
     let mut child = cmd
         .stdin(Stdio::piped())

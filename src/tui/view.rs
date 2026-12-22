@@ -293,6 +293,17 @@ pub(super) fn changes(patch: &[u8]) -> (usize, usize) {
     (add, del)
 }
 
+// Fon always uses --no-renames and a/ and b/ prefixes. A filename
+// itself can contain " b/", so don't split on an arbitrary occurrence.
+pub(super) fn diff_file(header: &str) -> String {
+    for (i, _) in header.match_indices(" b/") {
+        if header[..i].strip_prefix("a/") == Some(&header[i + 3..]) {
+            return safe(&header[i + 3..]);
+        }
+    }
+    safe(header)
+}
+
 pub(super) fn diff_lines(patch: &[u8], width: usize) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     let mut in_hunk = false;
@@ -300,8 +311,7 @@ pub(super) fn diff_lines(patch: &[u8], width: usize) -> Vec<Line<'static>> {
     for line in String::from_utf8_lossy(patch).lines() {
         if let Some(file) = line.strip_prefix("diff --git ") {
             in_hunk = false;
-            let name = file.rsplit_once(" b/").map_or(file, |(_, path)| path);
-            lines.push(Line::from(format!("  {}", safe(name))).fg(BLUE).bold());
+            lines.push(Line::from(format!("  {}", diff_file(file))).fg(BLUE).bold());
         } else if line.starts_with("@@ ") {
             number = line
                 .split_whitespace()
@@ -1128,8 +1138,8 @@ fn dialog(f: &mut Frame, app: &mut App, area: Rect) {
             }
             for label in [
                 tr(
-                    "Codex runs outside Fon and can read local files.",
-                    "Codex 在 Fon 沙箱外运行，可读取本机文件。",
+                    "External Codex runs on the host and can read local files.",
+                    "外部 Codex 在 Fon 沙箱外运行，可读取本机文件。",
                 ),
                 tr(
                     "Code, chat, inbox and memory may go to the cloud.",

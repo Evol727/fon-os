@@ -5,14 +5,8 @@ mod screen;
 #[cfg(test)]
 mod tests;
 
-use super::{Access, Controls, Target, actions, language, projects::Projects, session};
-use crate::{
-    Result, Task, agent,
-    codex::{self, Chat, Origin},
-    git,
-    save::Save,
-    tr, workspace,
-};
+use super::{Access, Controls, Target, actions, language, projects::Projects, session, smart};
+use crate::{Result, Task, agent, save::Save, snapshot, tr, workspace};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use std::{
     path::{Path, PathBuf},
@@ -28,7 +22,7 @@ enum Agent {
 impl Agent {
     fn title(&self) -> &'static str {
         match self {
-            Self::Codex(_) => "Codex",
+            Self::Codex(_) => tr("Codex · isolated", "Codex · 隔离运行"),
             Self::Inspect => tr("Offline checks", "本地检查"),
             Self::Demo => tr("Demo · local script", "演示 · 本地脚本"),
         }
@@ -62,18 +56,20 @@ struct Desk<'a> {
     root: &'a Path,
     name: String,
     base: String,
+    local: bool,
     stamp: std::time::SystemTime,
     access: Access,
     agent: Agent,
     choices: Vec<Agent>,
-    chats: Vec<Chat>,
-    selected: usize,
+    last_reply: String,
+    include_reply: bool,
     index: usize,
     page: Page,
     prompt: String,
     cursor: usize,
     save: Option<Save>,
     job: Option<job::Job>,
+    coach: Option<smart::Panel>,
     events: Vec<&'static str>,
     outcome: Option<job::Outcome>,
     error: String,
@@ -93,13 +89,13 @@ fn next_name(rows: &[(String, Task)]) -> String {
 
 impl<'a> Desk<'a> {
     fn new(root: &'a Path, access: Access, history: &Projects, demo: bool) -> Result<Self> {
-        let base = git::head(root)?;
+        let start = snapshot::Start::capture(root)?;
         let rows = Task::list(root)?;
         let last = history
             .find(root)
             .map(|p| p.selected.as_str())
             .unwrap_or("");
-        let mut candidates = rows.iter().filter(|(_, task)| task.base == base);
+        let mut candidates = rows.iter().filter(|(_, task)| task.base == start.base);
         let active = candidates
             .clone()
             .find(|(name, _)| name == last)
@@ -112,24 +108,19 @@ impl<'a> Desk<'a> {
             (name.clone(), Task::open(root, name)?)
         } else {
             let name = next_name(&rows);
-            let task = Task::create(root, &name, None)?;
+            let task = start.create(root, &name)?;
             (name, task)
         };
         let mut choices = vec![];
         if demo {
             choices.push(Agent::Demo)
         } else {
-            if let Some(path) = agent::resolve("codex").filter(|_| access.can_request_network) {
+            if let Some(path) = agent::isolated_codex().filter(|_| access.can_request_network) {
                 choices.push(Agent::Codex(path));
             }
             choices.push(Agent::Inspect);
         }
         let agent = choices[0].clone();
-        let chats = if matches!(agent, Agent::Codex(_)) {
-            codex::discover(root, &task)
-        } else {
-            vec![]
-        };
         let mut notice = String::new();
         if !last.is_empty() && name != last {
             notice = tr(
@@ -141,19 +132,21 @@ impl<'a> Desk<'a> {
         let mut desk = Self {
             root,
             name,
-            base,
+            base: task.base.clone(),
+            local: start.local,
             stamp: task.created()?,
             access,
             agent,
             choices,
-            chats,
-            selected: 0,
+            last_reply: String::new(),
+            include_reply: false,
             index: 0,
             page: Page::Write,
             prompt: String::new(),
             cursor: 0,
             save: None,
             job: None,
+            coach: None,
             events: vec![],
             outcome: None,
             error: String::new(),
@@ -207,10 +200,6 @@ impl<'a> Desk<'a> {
         Ok(())
     }
 
-    fn chat(&self) -> Option<&Chat> {
-        self.chats.get(self.selected)
-    }
-
     fn can_refine(&self) -> bool {
         !self.blocked
             && (self.agent != Agent::Demo
@@ -225,12 +214,22 @@ impl<'a> Desk<'a> {
             "Work only in the current Fon copy. Ignore original paths in history. Leave edits uncommitted for review.",
             "仅在当前 Fon 副本中工作，忽略历史中的原项目路径。保留修改供审查，不要提交。",
         );
-        format!("{scope}\n\n{}", self.prompt.trim())
+        if self.include_reply && !self.last_reply.is_empty() {
+            format!(
+                "{scope}\n\n{}\n{}\n\n{}",
+                tr("Previous reply (reference only):", "上次回复（仅供参考）"),
+                self.last_reply,
+                self.prompt.trim()
+            )
+        } else {
+            format!("{scope}\n\n{}", self.prompt.trim())
+        }
     }
     fn context(&self) -> String {
-        match self.chat() {
-            Some(c) => format!("{} · {} · {}", c.label(), c.name(), c.short_id()),
-            None => tr("New conversation", "新对话").into(),
+        if self.include_reply && !self.last_reply.is_empty() {
+            tr("Include last reply", "附带上次回复").into()
+        } else {
+            tr("New conversation", "新对话").into()
         }
     }
 
@@ -253,6 +252,9 @@ impl<'a> Desk<'a> {
     }
 
     fn poll(&mut self) {
+        if let Some(coach) = &mut self.coach {
+            coach.poll();
+        }
         let Some(job) = &self.job else { return };
         for event in job.events.try_iter() {
             if self.events.last() != Some(&event) {
@@ -278,29 +280,10 @@ impl<'a> Desk<'a> {
             return;
         }
         if matches!(self.agent, Agent::Codex(_)) {
-            let id = self
-                .outcome
-                .as_ref()
-                .and_then(|o| o.thread.clone())
-                .or_else(|| {
-                    self.chat()
-                        .filter(|c| c.origin == Origin::Copy)
-                        .map(|c| c.id.clone())
-                });
-            if let Ok(task) = self.current() {
-                self.chats = codex::discover(self.root, &task);
-                self.selected = self
-                    .chats
-                    .iter()
-                    .position(|c| Some(&c.id) == id.as_ref() && c.origin == Origin::Copy)
-                    .unwrap_or(self.chats.len());
-                if self.chat().is_none() {
-                    self.notice = tr(
-                        "No verified chat. Choose a conversation before continuing.",
-                        "未找到可核对的副本对话，继续前请重新选择。",
-                    )
-                    .into();
-                }
+            if let Some(result) = &self.outcome {
+                self.last_reply = result.summary.chars().take(2000).collect();
+                self.include_reply = !self.last_reply.is_empty()
+                    && !crate::protection::credential_literal(&self.last_reply);
             }
         }
     }
@@ -318,12 +301,8 @@ impl<'a> Desk<'a> {
         self.cursor = 0;
         self.change_page(Page::Write);
         self.refresh()?;
-        self.chats = if matches!(self.agent, Agent::Codex(_)) {
-            codex::discover(self.root, &task)
-        } else {
-            vec![]
-        };
-        self.selected = self.chats.len();
+        self.last_reply.clear();
+        self.include_reply = false;
         if self.agent != Agent::Demo {
             history.remember(self.root, &self.name)?
         }
@@ -336,10 +315,16 @@ impl<'a> Desk<'a> {
     }
 
     fn insert(&mut self, text: &str) {
-        if self.language.open()
-            || self.page != Page::Write
-            || !matches!(self.agent, Agent::Codex(_))
-        {
+        if self.language.open() {
+            return;
+        }
+        if let Some(coach) = &mut self.coach {
+            if self.access.can_request_network {
+                coach.paste(text);
+            }
+            return;
+        }
+        if self.page != Page::Write || !matches!(self.agent, Agent::Codex(_)) {
             return;
         }
         let room = 8000usize.saturating_sub(self.prompt.chars().count());
@@ -367,6 +352,7 @@ impl<'a> Desk<'a> {
         self.notice.clear();
         if key == F(3) {
             self.access.lock()?;
+            self.coach = None;
             if let Some(job) = &self.job {
                 job.cancel();
             }
@@ -376,6 +362,36 @@ impl<'a> Desk<'a> {
                 self.change_page(Page::Write)
             }
             self.notice = tr("Offline until exit.", "已锁定离线，退出前有效。").into();
+            return Ok(None);
+        }
+        if let Some(coach) = &mut self.coach {
+            if key == F(10) || coach.key(key, self.root, self.access)? {
+                self.coach = None;
+            }
+            return Ok(None);
+        }
+        if key == F(10)
+            && self.agent != Agent::Demo
+            && matches!(self.page, Page::Write | Page::Results)
+        {
+            let task = self.current()?;
+            if self.blocked || task.patch(None)? != self.patch {
+                return Err(tr(
+                    "Copy changed. Reopen to inspect changes.",
+                    "副本已变化，请重开项目检查。",
+                )
+                .into());
+            }
+            let finding = self
+                .outcome
+                .as_ref()
+                .map_or(smart::Finding::Untested, |r| r.finding);
+            self.coach = Some(smart::Panel::for_copy(
+                &self.name,
+                &task,
+                &self.patch,
+                finding,
+            )?);
             return Ok(None);
         }
         if key == F(1) && matches!(self.page, Page::Write | Page::Results | Page::Applied) {
@@ -393,12 +409,18 @@ impl<'a> Desk<'a> {
                     self.change_page(Page::Agents)
                 }
                 F(6) if matches!(self.agent, Agent::Codex(_)) => {
-                    self.index = self.selected;
+                    self.index = usize::from(!self.include_reply && !self.last_reply.is_empty());
                     self.change_page(Page::Chats)
                 }
                 Enter if matches!(self.agent, Agent::Codex(_)) => {
                     if self.prompt.trim().is_empty() {
                         self.notice = tr("Describe your task first.", "请先输入需求。").into();
+                    } else if crate::protection::credential_literal(&self.request_text()) {
+                        self.notice = tr(
+                            "Possible secret. Remove it before sending.",
+                            "疑似粘贴了密钥，已阻止发送。请先移除密钥。",
+                        )
+                        .into();
                     } else {
                         self.change_page(Page::Consent)
                     }
@@ -436,11 +458,11 @@ impl<'a> Desk<'a> {
                 let count = if agents {
                     self.choices.len() + 1
                 } else {
-                    self.chats.len() + 1
+                    usize::from(!self.last_reply.is_empty()) + 1
                 };
                 match key {
                     Esc => self.change_page(Page::Write),
-                    Char('n' | 'N') if !agents => self.index = self.chats.len(),
+                    Char('n' | 'N') if !agents => self.index = count - 1,
                     Enter => {
                         if agents {
                             if self.index == self.choices.len() {
@@ -448,7 +470,7 @@ impl<'a> Desk<'a> {
                             }
                             self.agent = self.choices[self.index].clone();
                         } else {
-                            self.selected = self.index;
+                            self.include_reply = self.index == 0 && !self.last_reply.is_empty();
                         }
                         self.change_page(Page::Write)
                     }
@@ -507,6 +529,20 @@ impl<'a> Desk<'a> {
                 _ => self.scroll(key),
             },
             Page::Applied => {
+                if matches!(key, Char('c' | 'C')) && self.agent != Agent::Demo {
+                    let mut next = Self::new(self.root, self.access, history, false)?;
+                    if next.choices.contains(&self.agent) {
+                        next.agent = self.agent.clone();
+                    }
+                    history.remember(self.root, &next.name)?;
+                    next.notice = tr(
+                        "Ready with the latest project files.",
+                        "已接上写回后的文件，可以开始下一项任务。",
+                    )
+                    .into();
+                    *self = next;
+                    return Ok(None);
+                }
                 if matches!(key, Enter | Esc) {
                     return Ok(Some(Exit::Home));
                 }
@@ -538,7 +574,9 @@ impl<'a> Desk<'a> {
             self.poll();
             let area = terminal.draw(|f| self.draw(f))?.area;
             let small = area.width < 60 || area.height < 16;
-            if self.job.is_some() && !event::poll(Duration::from_millis(100))? {
+            if (self.job.is_some() || self.coach.as_ref().is_some_and(|p| p.waiting()))
+                && !event::poll(Duration::from_millis(100))?
+            {
                 continue;
             }
             let key = match event::read()? {
@@ -618,7 +656,7 @@ pub(super) fn demo(access: &mut Access) -> Result<bool> {
     let root = super::demo::project()?;
     open(
         &root,
-        &mut Projects::read(Some(root.join(".git/studio"))),
+        &mut Projects::read(Some(root.join(".fon/studio"))),
         access,
         true,
     )

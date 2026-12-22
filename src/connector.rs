@@ -1,5 +1,5 @@
-//! One approved question, one HTTPS POST. No project lookup, tool calls or
-//! persistent conversation state. Only the caller decides what text to send.
+//! Fixed-destination HTTPS transport. The F10 question and the isolated
+//! Codex bridge have separate payload policies and share this credential boundary.
 use crate::{Result, tr};
 use serde_json::{Value, json};
 use std::{
@@ -114,6 +114,20 @@ fn config(input: &str, key: &str) -> Result<String> {
     if input.trim().is_empty() || input.len() > INPUT_LIMIT {
         return Err(tr("Enter up to 16 KiB of text.", "请输入问题，最多 16 KiB。").into());
     }
+    // Encode the body first. Its only remaining config metacharacters are
+    // quotes and backslashes, so JSON string quoting also quotes it for curl.
+    // The body starts with '{', preventing data-binary's @file interpretation.
+    let body = json!({
+        "model": MODEL,
+        "input": input,
+        "store": false,
+        "max_output_tokens": 1024,
+    })
+    .to_string();
+    authenticated(&body, key)
+}
+
+fn authenticated(input: &str, key: &str) -> Result<String> {
     if key.is_empty()
         || key.len() > 512
         || !key
@@ -129,23 +143,13 @@ fn config(input: &str, key: &str) -> Result<String> {
         )
         .into());
     }
-    // Encode the body first. Its only remaining config metacharacters are
-    // quotes and backslashes, so JSON string quoting also quotes it for curl.
-    // The body starts with '{', preventing data-binary's @file interpretation.
-    let body = json!({
-        "model": MODEL,
-        "input": input,
-        "store": false,
-        "max_output_tokens": 1024,
-    })
-    .to_string();
-    let quoted = serde_json::to_string(&body).map_err(|_| failed())?;
+    let quoted = serde_json::to_string(input).map_err(|_| failed())?;
     Ok(format!(
         "header = \"Content-Type: application/json\"\nheader = \"Expect:\"\nheader = \"Authorization: Bearer {key}\"\ndata-binary = {quoted}\n"
     ))
 }
 
-fn answer(bytes: &[u8]) -> Result<String> {
+fn response(bytes: &[u8]) -> Result<&[u8]> {
     let (body, code) = bytes.split_at(bytes.len().saturating_sub(3));
     if body.len() > OUTPUT_LIMIT {
         return Err(too_large().into());
@@ -168,6 +172,10 @@ fn answer(bytes: &[u8]) -> Result<String> {
             .into());
         }
     }
+    Ok(body)
+}
+fn answer(bytes: &[u8]) -> Result<String> {
+    let body = response(bytes)?;
     let invalid = tr("No complete text reply received.", "未收到完整的文字回复。");
     let data: Value = serde_json::from_slice(body).map_err(|_| invalid)?;
     if data["status"] != "completed" || !data["error"].is_null() {
@@ -247,7 +255,19 @@ impl Request {
         Ok(request)
     }
 
+    pub fn model(body: &Value) -> Result<Self> {
+        let key = env::var(KEY_ENV).map_err(|_| key_error())?;
+        Self::spawn(curl()?, authenticated(&serde_json::to_string(body)?, &key)?)
+    }
     pub fn poll(&mut self) -> Result<Option<String>> {
+        self.receive()?.as_deref().map(answer).transpose()
+    }
+    pub fn stream(&mut self) -> Result<Option<Vec<u8>>> {
+        self.receive()?
+            .map(|body| response(&body).map(|b| b.to_vec()))
+            .transpose()
+    }
+    fn receive(&mut self) -> Result<Option<Vec<u8>>> {
         if self.started.elapsed() >= Duration::from_secs(TIMEOUT_SECS) {
             self.stop();
             return Err(timeout().into());
@@ -271,7 +291,7 @@ impl Request {
             .join()
             .map_err(|_| failed())?
             .map_err(|_| failed())?;
-        answer(&data).map(Some)
+        Ok(Some(data))
     }
 
     fn stop(&mut self) {

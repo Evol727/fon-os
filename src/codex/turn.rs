@@ -5,13 +5,8 @@ use serde_json::Value;
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     process::{Command, Stdio},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc::SyncSender,
-    },
+    sync::mpsc::SyncSender,
     thread,
-    time::Duration,
 };
 
 #[derive(Default, Debug)]
@@ -91,73 +86,25 @@ fn read_events(stream: impl Read, progress: SyncSender<&'static str>) -> io::Res
     Ok(reply)
 }
 
-#[cfg(unix)]
-fn stop_group(pid: u32) {
-    let _ = Command::new("/bin/kill")
-        .args(["-KILL", "--", &format!("-{pid}")])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
+// Runs inside the outer bubblewrap PID namespace. Its owner handles
+// cancellation for the entire namespace, including grandchildren.
 pub(crate) fn run(
     mut cmd: Command,
     prompt: String,
     progress: SyncSender<&'static str>,
-    stop: &Arc<AtomicBool>,
 ) -> Result<Reply> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    if stop.load(Ordering::Acquire) {
-        return Err(tr("Cancelled", "已停止").into());
-    }
     let mut child = cmd
         .arg("-")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::inherit())
         .spawn()?;
-    #[cfg(windows)]
-    let group = match fon_appcontainer::track_process(&child) {
-        Ok(group) => group,
-        Err(err) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(err.into());
-        }
-    };
     let mut stdin = child.stdin.take().expect("piped stdin");
     let stdout = child.stdout.take().expect("piped stdout");
     let writer = thread::spawn(move || stdin.write_all(prompt.as_bytes()));
     let reader = thread::spawn(move || read_events(stdout, progress));
-    let status = loop {
-        if stop.load(Ordering::Acquire) {
-            #[cfg(unix)]
-            stop_group(child.id());
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(tr("Cancelled", "已停止").into());
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => thread::sleep(Duration::from_millis(50)),
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(e.into());
-            }
-        }
-    };
-    #[cfg(windows)]
-    drop(group);
-    let err = tr(
-        "Codex did not complete. Check login, network or CLI version in Advanced.",
-        "Codex 未完成任务。请检查登录、网络或版本，或在高级工具中打开助手。",
-    );
+    let status = child.wait()?;
+    let err = tr("Isolated Codex failed.", "隔离版 Codex 运行失败。");
     let reply = reader.join().map_err(|_| err)??;
     if !status.success() || !reply.completed || reply.failed || !matches!(writer.join(), Ok(Ok(())))
     {

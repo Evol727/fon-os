@@ -22,40 +22,50 @@ fn default_question() -> &'static str {
     )
 }
 
-enum Finding {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Finding {
     Untested,
     Passed,
     Failed,
     TimedOut,
     MissingDependency,
     Blocked,
+    Whitespace,
+    MissingTool,
 }
 
 impl Finding {
     fn check(status: &Status) -> Self {
         match status {
-            Status::Done(r) if r.success => Self::Passed,
-            Status::Done(r) if matches!(r.outcome, Outcome::TimedOut(_)) => Self::TimedOut,
-            Status::Done(r) => {
-                if [
-                    "no matching package named",
-                    "attempting to make an HTTP request, but --offline",
-                    "failed to download",
-                ]
-                .iter()
-                .any(|hint| r.text.contains(hint))
-                {
-                    Self::MissingDependency
-                } else {
-                    Self::Failed
-                }
-            }
+            Status::Done(r) => Self::report(r),
             Status::Error(_) => Self::Blocked,
             _ => Self::Untested,
         }
     }
 
-    fn label(&self) -> &'static str {
+    pub(super) fn report(r: &super::Report) -> Self {
+        if r.success {
+            Self::Passed
+        } else if matches!(r.outcome, Outcome::TimedOut(_)) {
+            Self::TimedOut
+        } else if [
+            "no matching package named",
+            "attempting to make an HTTP request, but --offline",
+            "failed to download",
+            "Cannot find module",
+            "ModuleNotFoundError:",
+            "ERR_MODULE_NOT_FOUND",
+        ]
+        .iter()
+        .any(|hint| r.text.contains(hint))
+        {
+            Self::MissingDependency
+        } else {
+            Self::Failed
+        }
+    }
+
+    pub(super) fn label(&self) -> &'static str {
         match self {
             Self::Untested => tr("Unchecked", "尚未检查"),
             Self::Passed => tr("Check passed", "检查通过"),
@@ -63,11 +73,41 @@ impl Finding {
             Self::TimedOut => tr("Timed out", "运行超时"),
             Self::MissingDependency => tr("Possible missing dependency", "可能缺少离线依赖"),
             Self::Blocked => tr("Check unavailable", "未能完成检查"),
+            Self::Whitespace => tr("Tests not run", "未运行测试"),
+            Self::MissingTool => tr("Test tool unavailable", "未找到测试工具"),
         }
     }
 
-    fn tip(&self) -> &'static str {
+    pub(super) fn tip(&self, guided: bool) -> &'static str {
         match self {
+            Self::Untested if guided => tr(
+                "Choose Offline checks with F7, then press Enter. No model is needed.",
+                "按 F7 选「本地检查」，再按回车，无需调用模型。",
+            ),
+            Self::Passed if guided => tr(
+                "Press V on Results to review changes before applying.",
+                "写回前，在成果页按 V 核对改动。",
+            ),
+            Self::Failed if guided => tr(
+                "Press L on Results to read the first error, then C to refine.",
+                "在成果页按 L 查看第一处错误，再按 C 继续优化。",
+            ),
+            Self::TimedOut if guided => tr(
+                "The check timed out. Your edits remain in the copy. Try a smaller test.",
+                "检查超时，副本改动仍在。建议缩小测试范围。",
+            ),
+            Self::Blocked if guided => tr(
+                "Press L for details. Check the sandbox with F1 on Home.",
+                "按 L 查看原因。可回首页按 F1 检查沙箱环境。",
+            ),
+            Self::Whitespace => tr(
+                "Only whitespace was checked. Try the changed feature before accepting it.",
+                "只检查了空白字符。请实际试用改动的功能，再决定是否写回。",
+            ),
+            Self::MissingTool => tr(
+                "See L for the missing program. Install it and restart Studio to run tests.",
+                "按 L 查看缺少的工具。安装好并重开工作台后再测试。",
+            ),
             Self::Untested => tr(
                 "Use F8 to check Rust projects before applying edits.",
                 "Rust 项目可以先按 F8 检查，确认结果后再写回。",
@@ -104,6 +144,7 @@ enum Phase {
 }
 
 pub(super) struct Panel {
+    studio: bool,
     name: String,
     stamp: SystemTime,
     finding: Finding,
@@ -128,11 +169,23 @@ fn audit(allowed: bool) -> Result<()> {
 
 impl Panel {
     pub fn new(row: &Attempt) -> Result<Self> {
+        let mut panel = Self::for_copy(
+            &row.name,
+            &row.task,
+            &row.patch,
+            Finding::check(&row.status),
+        )?;
+        panel.studio = false;
+        Ok(panel)
+    }
+
+    pub fn for_copy(name: &str, task: &Task, patch: &[u8], finding: Finding) -> Result<Self> {
         Ok(Self {
-            name: row.name.clone(),
-            stamp: row.task.created()?,
-            finding: Finding::check(&row.status),
-            lines: changes(&row.patch),
+            studio: true,
+            name: name.to_owned(),
+            stamp: task.created()?,
+            finding,
+            lines: changes(patch),
             question: String::new(),
             phase: Phase::Draft,
             offset: 0,
@@ -270,7 +323,7 @@ impl Panel {
                     "本地诊断 · 尚未发送任何数据",
                 );
                 lines.push(Line::from(summary).fg(BLUE).bold());
-                lines.push(Line::from(self.finding.tip()));
+                lines.push(Line::from(self.finding.tip(self.studio)));
                 if access.can_request_network {
                     lines.push(Line::default());
                     lines.push(

@@ -1,3 +1,4 @@
+use super::smart::Finding;
 use super::{Agent, Desk, Page, Target, tr};
 use crate::tui::view::{
     ACTIVE, BG, BLUE, DIM, GOLD, INK, MINT, PANEL, at, changes, clip, diff_lines, fill,
@@ -60,14 +61,26 @@ impl Desk<'_> {
         match self.page {
             Page::Write => tr("New task", "告诉助手你想做什么"),
             Page::Agents => tr("Choose an agent", "选择助手"),
-            Page::Chats => tr("Choose a conversation", "选择对话"),
+            Page::Chats => tr("Conversation context", "选择对话上下文"),
             Page::Consent => tr(
                 "Allow Codex online for this turn?",
                 "允许 Codex 本次联网吗？",
             ),
             Page::Running => tr("Working", "任务进行中"),
             Page::Results if !self.error.is_empty() => tr("Task interrupted", "任务未完成"),
-            Page::Results if self.outcome.as_ref().is_some_and(|o| !o.passed) => {
+            Page::Results
+                if self.outcome.as_ref().is_some_and(|o| {
+                    matches!(o.finding, Finding::Whitespace | Finding::MissingTool)
+                }) =>
+            {
+                tr("Results · Tests not run", "查看成果 · 尚未运行测试")
+            }
+            Page::Results
+                if self
+                    .outcome
+                    .as_ref()
+                    .is_some_and(|o| o.finding != Finding::Passed) =>
+            {
                 tr("Review needed", "检查未通过，请核对")
             }
             Page::Results => tr("Your results", "查看成果"),
@@ -100,6 +113,13 @@ impl Desk<'_> {
         }
         if self.language.open() {
             self.language.draw(f, &mut self.controls);
+            return;
+        }
+        if let Some(panel) = &mut self.coach {
+            panel.draw(f, &mut self.controls, self.access);
+            if !self.notice.is_empty() {
+                at(f, size, h - 1, Line::from(safe(&self.notice)).fg(GOLD));
+            }
             return;
         }
         let banner = Rect::new(0, 0, w, 3);
@@ -172,6 +192,11 @@ impl Desk<'_> {
                 )
             } else if !self.access.can_request_network {
                 tr("Offline only until exit", "已锁定离线，退出前有效")
+            } else if matches!(self.agent, Agent::Codex(_)) && !crate::connector::available() {
+                tr(
+                    "Needs FON_OPENAI_API_KEY and curl · F7 offline checks",
+                    "需 FON_OPENAI_API_KEY 和 curl · F7 可选离线检查",
+                )
             } else if matches!(self.agent, Agent::Codex(_)) {
                 tr(
                     "Auto-save before work · Review before applying",
@@ -260,6 +285,11 @@ impl Desk<'_> {
             4,
             Line::from(if self.page == Page::Applied {
                 tr("Applied to project", "已写回原项目")
+            } else if self.local {
+                tr(
+                    "Local snapshot · Original untouched",
+                    "本地快照 · 保留原文件",
+                )
             } else {
                 tr("Working in a copy", "在副本中工作")
             })
@@ -300,10 +330,7 @@ impl Desk<'_> {
         self.patch
             .split(|b| *b == b'\n')
             .filter_map(|l| l.strip_prefix(b"diff --git "))
-            .map(|l| {
-                let path = String::from_utf8_lossy(l);
-                safe(path.rsplit_once(" b/").map_or(&path, |(_, p)| p))
-            })
+            .map(|l| crate::tui::view::diff_file(&String::from_utf8_lossy(l)))
     }
 
     fn compose(&mut self, f: &mut Frame, r: Rect) {
@@ -368,8 +395,8 @@ impl Desk<'_> {
                     "请把包邮门槛从 60 元改成满 50 元，刚好 50 元也要包邮。",
                 ),
                 Agent::Inspect if self.access.can_request_network && self.choices.len() == 1 => tr(
-                    "Codex not found. Install its CLI and restart Studio, or run offline checks.",
-                    "未找到 Codex。安装 Codex CLI 后重开工作台，或先运行离线检查。",
+                    "Isolated Codex unavailable. See setup on Home, or run offline checks.",
+                    "未找到隔离版 Codex。请看首页的环境检查，或先运行离线检查。",
                 ),
                 Agent::Inspect => tr(
                     "Check the current copy offline. No AI changes will be made.",
@@ -394,6 +421,17 @@ impl Desk<'_> {
                 ))
                 .fg(GOLD),
             );
+        } else if self.local {
+            at(
+                f,
+                r,
+                r.height - 1,
+                Line::from(tr(
+                    "Local snapshot · Existing edits included · No commit",
+                    "已用当前文件创建本地快照 · 不改动原项目的提交",
+                ))
+                .fg(MINT),
+            );
         }
     }
 
@@ -401,22 +439,24 @@ impl Desk<'_> {
         let mut rows: Vec<String> = if self.page == Page::Agents {
             self.choices.iter().map(|c| c.title().into()).collect()
         } else {
-            self.chats
-                .iter()
-                .map(|c| {
-                    format!(
-                        "{}   {}   {}   {}",
-                        c.label(),
-                        c.when(),
-                        c.short_id(),
-                        safe(c.name())
+            if self.last_reply.is_empty() {
+                vec![]
+            } else {
+                vec![
+                    tr(
+                        "Include last reply (up to 2,000 characters)",
+                        "附带上次回复（最多 2000 字）",
                     )
-                })
-                .collect()
+                    .into(),
+                ]
+            }
         };
         rows.push(
             if self.page == Page::Agents {
-                tr("Other assistants · Advanced", "其他助手 · 高级工具")
+                tr(
+                    "Advanced · includes outside access",
+                    "高级工具 · 含沙箱外助手",
+                )
             } else {
                 tr("New conversation", "新对话")
             }
@@ -483,122 +523,142 @@ impl Desk<'_> {
     }
 
     fn review(&mut self, f: &mut Frame, r: Rect) {
-        let lines =
-            match self.page {
-                Page::Diff => diff_lines(&self.patch, r.width as usize),
-                Page::Log => self
-                    .outcome
-                    .as_ref()
-                    .map(|o| o.log.lines().map(|s| Line::from(safe(s))).collect())
-                    .filter(|v: &Vec<_>| !v.is_empty())
-                    .unwrap_or_else(|| vec![Line::from(tr("No check output.", "没有检查输出。"))]),
-                Page::Consent => {
-                    let Agent::Codex(path) = &self.agent else {
-                        return;
-                    };
-                    vec![
-                        Line::from(tr(
-                            "Outside Fon sandbox. Codex can read files and send data online.",
-                            "在 Fon 沙箱外运行。Codex 可读取本机文件并发送数据。",
-                        ))
-                        .fg(GOLD),
-                        Line::from(format!("Codex  {}", safe(&path.to_string_lossy()))),
-                        Line::from(format!(
-                            "{}  {}",
-                            tr("Copy", "副本"),
-                            safe(
-                                &self
-                                    .root
-                                    .join(".fon/tasks")
-                                    .join(&self.name)
-                                    .join("work")
-                                    .to_string_lossy()
-                            )
-                        )),
-                        Line::from(safe(&self.context())).fg(BLUE),
-                        Line::from(tr(
-                            "Workspace write · offline shell · one request",
-                            "副本可写 · 命令默认离线 · 仅允许本轮",
-                        ))
-                        .fg(DIM),
-                        Line::from(safe(&self.request_text())),
-                    ]
-                }
-                Page::Apply => {
-                    let mut v = vec![
-                        Line::from(safe(&self.root.to_string_lossy())).fg(BLUE),
-                        Line::from(self.stats()).bold(),
-                        Line::from(tr(
-                            "Includes earlier edits in this copy. Writes files without committing.",
-                            "包含副本此前的修改，只写回文件，不自动提交。",
-                        ))
-                        .fg(GOLD),
-                    ];
-                    if !self.outcome.as_ref().is_some_and(|o| o.passed) {
-                        v.push(
-                            Line::from(tr(
-                                "No passing check on record.",
-                                "本次没有通过检查的记录。",
-                            ))
-                            .fg(GOLD),
-                        )
-                    }
-                    if let Some(o) = &self.outcome {
-                        v.push(Line::from(&*o.check).fg(DIM))
-                    }
-                    v.extend(self.files().map(Line::from));
-                    v
-                }
-                Page::Discard => vec![
+        let lines = match self.page {
+            Page::Diff => diff_lines(&self.patch, r.width as usize),
+            Page::Log => self
+                .outcome
+                .as_ref()
+                .map(|o| o.log.lines().map(|s| Line::from(safe(s))).collect())
+                .filter(|v: &Vec<_>| !v.is_empty())
+                .unwrap_or_else(|| vec![Line::from(tr("No check output.", "没有检查输出。"))]),
+            Page::Consent => {
+                let Agent::Codex(path) = &self.agent else {
+                    return;
+                };
+                vec![
                     Line::from(tr(
-                        "Restore the automatic save in a fresh copy.",
-                        "从本次自动存档恢复到新副本。",
-                    )),
-                    Line::from(tr(
-                        "The current copy stays available in Advanced. Chats are not rewound.",
-                        "保留现有副本，可在高级工具中查看。对话不会回滚。",
+                        "Isolated · code and output may go to OpenAI. API costs apply.",
+                        "隔离运行 · 代码和命令输出可能发送给 OpenAI，API 按用量计费。",
                     ))
                     .fg(GOLD),
-                ],
-                Page::Applied => vec![
-                    Line::from(self.stats()).fg(MINT),
-                    Line::from(safe(&self.root.to_string_lossy())),
-                    Line::from(tr(
-                        "Review and commit the files when ready.",
-                        "请核对原项目，需要时再提交。",
+                    Line::from(if crate::connector::available() {
+                        tr(
+                            "Uses FON_OPENAI_API_KEY. Desktop login and chats stay outside.",
+                            "使用 FON_OPENAI_API_KEY，不读取桌面登录和历史对话。",
+                        )
+                    } else {
+                        tr(
+                            "Set FON_OPENAI_API_KEY and install system curl first.",
+                            "需先设置 FON_OPENAI_API_KEY 并确保系统有 curl。",
+                        )
+                    })
+                    .fg(BLUE),
+                    Line::from(format!("Codex  {}", safe(&path.to_string_lossy()))),
+                    Line::from(format!(
+                        "{}  {}",
+                        tr("Copy", "副本"),
+                        safe(
+                            &self
+                                .root
+                                .join(".fon/tasks")
+                                .join(&self.name)
+                                .join("work")
+                                .to_string_lossy()
+                        )
                     )),
-                ],
-                _ => {
-                    let mut v = vec![Line::from(self.stats()).fg(BLUE).bold()];
-                    if !self.error.is_empty() {
-                        v.push(Line::from(safe(&self.error)).fg(GOLD))
-                    }
-                    if let Some(o) = &self.outcome {
-                        let status = if o.passed {
-                            tr("Passed", "通过")
+                    Line::from(safe(&self.context())).fg(BLUE),
+                    Line::from(format!(
+                        "{} · {} {} {}",
+                        crate::connector::MODEL,
+                        tr("up to", "本轮最多"),
+                        crate::codex::bridge::CALLS,
+                        tr("API calls · offline commands", "次模型请求 · 命令离线")
+                    ))
+                    .fg(DIM),
+                    Line::from(safe(&self.request_text())),
+                ]
+            }
+            Page::Apply => {
+                let mut v = vec![
+                    Line::from(safe(&self.root.to_string_lossy())).fg(BLUE),
+                    Line::from(self.stats()).bold(),
+                    Line::from(tr(
+                        "Includes earlier edits in this copy. Writes files without committing.",
+                        "包含副本此前的修改，只写回文件，不自动提交。",
+                    ))
+                    .fg(GOLD),
+                ];
+                if !self
+                    .outcome
+                    .as_ref()
+                    .is_some_and(|o| o.finding == Finding::Passed)
+                {
+                    v.push(
+                        Line::from(tr(
+                            "No passing project test on record.",
+                            "尚无项目测试通过的记录，请先核对成果。",
+                        ))
+                        .fg(GOLD),
+                    )
+                }
+                if let Some(o) = &self.outcome {
+                    v.push(Line::from(&*o.check).fg(DIM))
+                }
+                v.extend(self.files().map(Line::from));
+                v
+            }
+            Page::Discard => vec![
+                Line::from(tr(
+                    "Restore the automatic save in a fresh copy.",
+                    "从本次自动存档恢复到新副本。",
+                )),
+                Line::from(tr(
+                    "The current copy stays available in Advanced. Chats are not rewound.",
+                    "保留现有副本，可在高级工具中查看。对话不会回滚。",
+                ))
+                .fg(GOLD),
+            ],
+            Page::Applied => vec![
+                Line::from(self.stats()).fg(MINT),
+                Line::from(safe(&self.root.to_string_lossy())),
+                Line::from(tr(
+                    "Files updated. The previous copy and saves are kept.",
+                    "原文件已更新，之前的副本和存档仍保留。",
+                )),
+            ],
+            _ => {
+                let mut v = vec![Line::from(self.stats()).fg(BLUE).bold()];
+                if !self.error.is_empty() {
+                    v.push(Line::from(safe(&self.error)).fg(GOLD))
+                }
+                if let Some(o) = &self.outcome {
+                    let status = o.finding.label();
+                    v.push(Line::from(format!("{status}  ·  {}", safe(&o.check))).fg(
+                        if o.finding == Finding::Passed {
+                            MINT
                         } else {
-                            tr("Not passed", "未通过")
-                        };
-                        v.push(
-                            Line::from(format!("{status}  ·  {}", safe(&o.check)))
-                                .fg(if o.passed { MINT } else { GOLD }),
-                        );
-                        v.push(Line::from(""));
-                        v.extend(o.summary.lines().map(|s| Line::from(safe(s))));
-                    } else if self.error.is_empty() {
-                        v.push(
-                            Line::from(tr(
-                                "Previously saved changes · no new checks",
-                                "上次保留的改动 · 尚未重新检查",
-                            ))
-                            .fg(DIM),
-                        );
+                            GOLD
+                        },
+                    ));
+                    if o.finding != Finding::Passed {
+                        v.push(Line::from(o.finding.tip(true)).fg(DIM));
                     }
                     v.push(Line::from(""));
-                    v.extend(self.files().take(20).map(|s| Line::from(s).fg(DIM)));
-                    v
+                    v.extend(o.summary.lines().map(|s| Line::from(safe(s))));
+                } else if self.error.is_empty() {
+                    v.push(
+                        Line::from(tr(
+                            "Previously saved changes · no new checks",
+                            "上次保留的改动 · 尚未重新检查",
+                        ))
+                        .fg(DIM),
+                    );
                 }
-            };
+                v.push(Line::from(""));
+                v.extend(self.files().take(20).map(|s| Line::from(s).fg(DIM)));
+                v
+            }
+        };
         let p = Paragraph::new(lines).wrap(Wrap { trim: false });
         self.limit = p
             .line_count(r.width)
@@ -630,6 +690,9 @@ impl Desk<'_> {
                 if matches!(self.agent, Agent::Codex(_)) {
                     primary.push((F(6), tr("F6 Chat", "F6 对话")))
                 }
+                if self.agent != Agent::Demo {
+                    secondary.push((F(10), tr("F10 Diagnose", "F10 智能沙箱")));
+                }
                 secondary.push((F(1), tr("F1 Advanced", "F1 高级工具")));
                 if self.access.can_request_network {
                     secondary.push((F(3), tr("F3 Offline", "F3 仅离线")))
@@ -654,6 +717,11 @@ impl Desk<'_> {
                 secondary.extend([
                     (Char('v'), tr("V Diff", "V 看改动")),
                     (Char('l'), tr("L Checks", "L 看检查")),
+                ]);
+                if self.agent != Agent::Demo {
+                    secondary.push((F(10), tr("F10 Diagnose", "F10 智能沙箱")));
+                }
+                secondary.extend([
                     (F(1), tr("F1 Advanced", "F1 高级")),
                     (Esc, tr("Esc Home", "Esc 首页")),
                 ]);
@@ -673,7 +741,12 @@ impl Desk<'_> {
                 }
                 primary.push((Esc, tr("Esc Cancel", "Esc 取消")));
             }
-            Page::Applied => primary.push((Enter, tr("Enter Home", "回车 首页"))),
+            Page::Applied => {
+                if self.agent != Agent::Demo {
+                    primary.push((Char('c'), tr("C Next task", "C 下一项任务")));
+                }
+                primary.push((Enter, tr("Enter Home", "回车 首页")));
+            }
             _ => primary.push((Esc, tr("Esc Results", "Esc 返回成果"))),
         }
         let b = bar.inner(Margin::new(1, 0));

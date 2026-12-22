@@ -235,10 +235,7 @@ impl Endpoint {
             let [project, from, sender, base, kind, target, dest, text] = parts.as_slice() else {
                 return Err(invalid().into());
             };
-            if *project != self.project
-                || !matches!(base.len(), 40 | 64)
-                || !base.bytes().all(|b| b.is_ascii_hexdigit())
-            {
+            if *project != self.project || !crate::native::valid_id(base) {
                 return Err(invalid().into());
             }
             validate(from)?;

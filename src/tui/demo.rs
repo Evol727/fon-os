@@ -1,37 +1,25 @@
 use crate::{Result, Task, git, tr};
 use std::{fs, path::PathBuf};
 
-// Keep the downloadable demo usable with only Git. This checks two literal
-// source fragments, so the dashboard labels it separately from compiled tests.
+#[cfg(not(windows))]
 pub const SOURCE_CHECK: &[&str] = &[
-    "git",
-    "grep",
-    "--no-index",
-    "--all-match",
-    "-n",
-    "-F",
-    "-e",
-    "let threshold = 5000;",
-    "-e",
-    "cents >= threshold",
-    "--",
-    "src/lib.rs",
+    "sh",
+    "-c",
+    "grep -Fq 'let threshold = 5000;' src/lib.rs && grep -Fq 'cents >= threshold' src/lib.rs",
+];
+#[cfg(windows)]
+pub const SOURCE_CHECK: &[&str] = &[
+    "powershell.exe",
+    "-NoProfile",
+    "-NonInteractive",
+    "-Command",
+    "$s = [IO.File]::ReadAllText('src/lib.rs'); if ($s.Contains('let threshold = 5000;') -and $s.Contains('cents >= threshold')) { exit 0 } else { exit 1 }",
 ];
 
 pub fn command(root: &std::path::Path, policy: super::Policy) -> &'static [&'static str] {
     if matches!(policy, super::Policy::Sandbox(_)) {
         // Never probe a tool outside the sandbox on the user's behalf.
-        return if cfg!(windows) {
-            &[
-                "powershell.exe",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "$s = [IO.File]::ReadAllText('src/lib.rs'); if ($s.Contains('let threshold = 5000;') -and $s.Contains('cents >= threshold')) { exit 0 } else { exit 1 }",
-            ]
-        } else {
-            SOURCE_CHECK
-        };
+        return SOURCE_CHECK;
     }
     if git::in_dir("cargo", root)
         .arg("--version")
@@ -81,6 +69,9 @@ fn above_limit() { assert!(free_shipping(5001)); }
     );
     let file = "src/lib.rs";
     fs::write(root.join(file), &original)?;
+    if !crate::native::available_git() {
+        return Ok(root);
+    }
     git::output(git::command(&root).args(["init", "-q"]))?;
     git::output(git::command(&root).args(["add", "."]))?;
     git::output(git::command(&root).args([
