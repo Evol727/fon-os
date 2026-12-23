@@ -192,12 +192,17 @@ impl Desk<'_> {
                 )
             } else if !self.access.can_request_network {
                 tr("Offline only until exit", "已锁定离线，退出前有效")
-            } else if matches!(self.agent, Agent::Codex(_)) && !crate::connector::available() {
+            } else if matches!(self.agent, Agent::ChatGpt(_)) {
+                tr(
+                    "ChatGPT login · Codex permissions · Review before applying",
+                    "使用本机登录 · 权限由 Codex 管理 · 确认后写回",
+                )
+            } else if matches!(self.agent, Agent::Isolated(_)) && !crate::connector::available() {
                 tr(
                     "Needs FON_OPENAI_API_KEY and curl · F7 offline checks",
                     "需 FON_OPENAI_API_KEY 和 curl · F7 可选离线检查",
                 )
-            } else if matches!(self.agent, Agent::Codex(_)) {
+            } else if self.agent.online() {
                 tr(
                     "Auto-save before work · Review before applying",
                     "开始前自动存档，确认后才写回原项目",
@@ -334,7 +339,7 @@ impl Desk<'_> {
     }
 
     fn compose(&mut self, f: &mut Frame, r: Rect) {
-        let codex = matches!(self.agent, Agent::Codex(_));
+        let codex = self.agent.online();
         let first = row(r, 0);
         at(
             f,
@@ -395,14 +400,14 @@ impl Desk<'_> {
                     "请把包邮门槛从 60 元改成满 50 元，刚好 50 元也要包邮。",
                 ),
                 Agent::Inspect if self.access.can_request_network && self.choices.len() == 1 => tr(
-                    "Isolated Codex unavailable. See setup on Home, or run offline checks.",
-                    "未找到隔离版 Codex。请看首页的环境检查，或先运行离线检查。",
+                    "Install Codex and sign in with ChatGPT, then reopen the project. Enter runs local checks.",
+                    "安装 Codex 并用 ChatGPT 登录后重开项目。现在可按回车做本地检查。",
                 ),
                 Agent::Inspect => tr(
                     "Check the current copy offline. No AI changes will be made.",
                     "离线检查当前副本，不调用 AI，也不会修改项目。",
                 ),
-                Agent::Codex(_) => tr(
+                Agent::ChatGpt(_) | Agent::Isolated(_) => tr(
                     "Describe a change, e.g. add a dark mode and check that it works…",
                     "输入需求，例如「给首页加一个深色模式，并检查效果」…",
                 ),
@@ -437,7 +442,20 @@ impl Desk<'_> {
 
     fn list(&mut self, f: &mut Frame, r: Rect) {
         let mut rows: Vec<String> = if self.page == Page::Agents {
-            self.choices.iter().map(|c| c.title().into()).collect()
+            self.choices
+                .iter()
+                .map(|choice| {
+                    let detail = match choice {
+                        Agent::ChatGpt(_) => tr("Use Codex permissions", "由 Codex 管理权限"),
+                        Agent::Isolated(_) if !crate::connector::available() => {
+                            tr("Needs API key and curl", "需密钥和 curl")
+                        }
+                        Agent::Isolated(_) => tr("API billing", "API 单独计费"),
+                        Agent::Inspect | Agent::Demo => tr("Offline", "离线"),
+                    };
+                    format!("{}  ·  {detail}", choice.title())
+                })
+                .collect()
         } else {
             if self.last_reply.is_empty() {
                 vec![]
@@ -532,51 +550,65 @@ impl Desk<'_> {
                 .filter(|v: &Vec<_>| !v.is_empty())
                 .unwrap_or_else(|| vec![Line::from(tr("No check output.", "没有检查输出。"))]),
             Page::Consent => {
-                let Agent::Codex(path) = &self.agent else {
-                    return;
+                let (path, scope, account) = match &self.agent {
+                    Agent::ChatGpt(path) => (
+                        path,
+                        tr(
+                            "ChatGPT · Outside Fon sandbox. Codex manages access to local files.",
+                            "ChatGPT 登录 · 在 Fon 沙箱外运行，Codex 管理本机文件访问。",
+                        ),
+                        tr(
+                            "Code and command output may go to OpenAI. Uses your ChatGPT allowance.",
+                            "代码和命令输出可能发给 OpenAI，使用 ChatGPT 账号额度。",
+                        ),
+                    ),
+                    Agent::Isolated(path) => (
+                        path,
+                        tr(
+                            "Fon sandbox · Code and output may go to OpenAI. API costs apply.",
+                            "Fon 隔离运行 · 代码和命令输出可能发给 OpenAI，API 单独计费。",
+                        ),
+                        if crate::connector::available() {
+                            tr(
+                                "Uses FON_OPENAI_API_KEY. Commands offline.",
+                                "使用 FON_OPENAI_API_KEY，命令离线执行。",
+                            )
+                        } else {
+                            tr(
+                                "Set FON_OPENAI_API_KEY and install curl first.",
+                                "需先设置 FON_OPENAI_API_KEY 并安装 curl。",
+                            )
+                        },
+                    ),
+                    _ => return,
                 };
-                vec![
-                    Line::from(tr(
-                        "Isolated · code and output may go to OpenAI. API costs apply.",
-                        "隔离运行 · 代码和命令输出可能发送给 OpenAI，API 按用量计费。",
-                    ))
-                    .fg(GOLD),
-                    Line::from(if crate::connector::available() {
-                        tr(
-                            "Uses FON_OPENAI_API_KEY. Desktop login and chats stay outside.",
-                            "使用 FON_OPENAI_API_KEY，不读取桌面登录和历史对话。",
-                        )
-                    } else {
-                        tr(
-                            "Set FON_OPENAI_API_KEY and install system curl first.",
-                            "需先设置 FON_OPENAI_API_KEY 并确保系统有 curl。",
-                        )
-                    })
-                    .fg(BLUE),
+                let mut v = vec![
+                    Line::from(scope).fg(GOLD),
+                    Line::from(account).fg(BLUE),
                     Line::from(format!("Codex  {}", safe(&path.to_string_lossy()))),
                     Line::from(format!(
-                        "{}  {}",
+                        "{} {}  ·  {}  ·  {}",
                         tr("Copy", "副本"),
-                        safe(
-                            &self
-                                .root
-                                .join(".fon/tasks")
-                                .join(&self.name)
-                                .join("work")
-                                .to_string_lossy()
-                        )
-                    )),
-                    Line::from(safe(&self.context())).fg(BLUE),
-                    Line::from(format!(
-                        "{} · {} {} {}",
-                        crate::connector::MODEL,
-                        tr("up to", "本轮最多"),
-                        crate::codex::bridge::CALLS,
-                        tr("API calls · offline commands", "次模型请求 · 命令离线")
+                        safe(&self.name),
+                        safe(&self.context()),
+                        tr("Save before work", "先存档再执行")
                     ))
-                    .fg(DIM),
-                    Line::from(safe(&self.request_text())),
-                ]
+                    .fg(BLUE),
+                ];
+                if matches!(self.agent, Agent::Isolated(_)) {
+                    v.push(
+                        Line::from(format!(
+                            "{}  ·  {} {} {}",
+                            crate::connector::MODEL,
+                            tr("up to", "最多"),
+                            crate::codex::bridge::CALLS,
+                            tr("API calls", "次模型请求")
+                        ))
+                        .fg(DIM),
+                    );
+                }
+                v.extend(self.request_text().lines().map(|s| Line::from(safe(s))));
+                v
             }
             Page::Apply => {
                 let mut v = vec![
@@ -632,6 +664,13 @@ impl Desk<'_> {
                     v.push(Line::from(safe(&self.error)).fg(GOLD))
                 }
                 if let Some(o) = &self.outcome {
+                    if self.agent.online() && !self.changed_this_turn {
+                        v.push(Line::from(if self.patch.is_empty() {
+                            tr("No file changes this turn. Nothing to apply.", "本轮没有文件改动，无需写回。")
+                        } else {
+                            tr("No new edits this turn. All changes below are from earlier turns.", "本轮没有新增改动。以下差异来自之前的任务。")
+                        }).fg(GOLD));
+                    }
                     let status = o.finding.label();
                     v.push(Line::from(format!("{status}  ·  {}", safe(&o.check))).fg(
                         if o.finding == Finding::Passed {
@@ -687,7 +726,7 @@ impl Desk<'_> {
                 if self.agent != Agent::Demo {
                     primary.push((F(7), tr("F7 Agent", "F7 助手")))
                 }
-                if matches!(self.agent, Agent::Codex(_)) {
+                if self.agent.online() {
                     primary.push((F(6), tr("F6 Chat", "F6 对话")))
                 }
                 if self.agent != Agent::Demo {
@@ -703,13 +742,25 @@ impl Desk<'_> {
                 (Enter, tr("Enter Select", "回车 选择")),
                 (Esc, tr("Esc Back", "Esc 返回")),
             ]),
-            Page::Running => primary.push((Esc, tr("Esc Stop", "Esc 停止任务"))),
+            Page::Running => {
+                primary.push((Esc, tr("Esc Stop", "Esc 停止任务")));
+                if self.access.can_request_network && self.agent.online() {
+                    primary.push((F(3), tr("F3 Stop & lock offline", "F3 停止并锁定离线")));
+                }
+            }
             Page::Results => {
                 if !self.patch.is_empty() && !self.blocked {
-                    primary.push((Enter, tr("Enter Accept", "回车 接受成果")))
+                    primary.push((Enter, tr("Enter Review", "回车 核对写回")))
                 }
                 if self.can_refine() {
-                    primary.push((Char('c'), tr("C Refine", "C 继续优化")))
+                    primary.push((
+                        Char('c'),
+                        if self.error.is_empty() {
+                            tr("C Refine", "C 继续优化")
+                        } else {
+                            tr("C Edit & retry", "C 修改重试")
+                        },
+                    ))
                 }
                 if self.save.is_some() {
                     primary.push((Char('d'), tr("D Discard", "D 放弃本轮")))

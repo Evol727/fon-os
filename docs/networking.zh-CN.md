@@ -1,8 +1,22 @@
 # Fon 工作台的联网权限
 
-## alpha.9 工作台
+## v0.2.0 工作台
 
-**工作台默认的「Codex · 隔离运行」** 使用 Linux bubblewrap。Windows 版通过本机 WSL 2 的 Ubuntu 运行随包提供的 Linux 版 Fon。首次使用前双击解压目录内的 `setup-codex.cmd`，按 Y 从官方 npm 下载 `@openai/codex@0.179.0-linux-x64`。脚本先核对 SHA-512，再把 Codex、bubblewrap 和 rg 放入 `linux` 子目录。重开 Fon 后生效。此步骤不需要 API 密钥，不会全局安装程序。下载或验证失败时，请重新解压到空目录再试。工作目录是临时导出的副本。系统目录只读，用户目录和临时目录每轮重建。原项目、其他副本、桌面登录、历史会话和用户配置不挂载。普通项目检查仍使用 Windows AppContainer 或 Linux bubblewrap，且不导入检查生成的文件。
+工作台按 **F7** 可选择 ChatGPT 登录、Fon 隔离运行 (API) 或本地检查。只有检测到对应工具才会显示在线选项。助手选择和本轮联网授权互相独立。按 **F3** 会请求停止当前任务，并锁定离线直到退出。退出或读档无法撤回已经发送的内容和已消耗的额度。
+
+### 使用本机 ChatGPT 登录
+
+检测到本机 Codex 后，工作台优先显示这个选项。Windows 先查桌面应用附带的客户端，再查 PATH 中的 `codex.exe`。Linux 查找 PATH 中的 `codex`。请核对确认页的程序路径，只使用可信安装。打开项目本身不会启动 Codex。
+
+按回车查看需求和数据范围，按 **Y** 授权本轮。Fon 检查副本是否变化并自动存档，导出临时工作目录，再调用本机 `codex login status`。只有检测到 ChatGPT 登录才会将需求通过标准输入交给 [Codex 非交互模式](https://developers.openai.com/codex/noninteractive)。该模式使用 [ChatGPT 登录](https://developers.openai.com/codex/auth) 对应的额度。Fon 不需要复制登录文件，也不会自动切换到 API 模式。登录失效时请先在 Codex 中重新登录，再回到成果页按 **C** 重试。
+
+**边界**　这个客户端在 Fon 离线沙箱之外运行。Fon 请求 `workspace-write`，关闭命令网络、网页搜索和子任务，使用临时会话，跳过用户的 `config.toml`。Windows 请求 Codex 的[原生沙箱](https://developers.openai.com/codex/windows/)，请先完成本机配置。命令的实际权限和文件访问由 Codex 管理，可能读取临时目录之外的文件。代码、说明和命令输出可能发往 OpenAI。只打开可信项目，先移除不能发送的内容。文件快照无法撤销外部操作。
+
+每轮重新确认，默认超时 300 秒。只有正常完成并通过目录校验后，Fon 才将修改导入当前副本。工作台根据实际文件差异显示成果，检查在离线沙箱中独立执行。写回原项目还需 **回车 → Y**。F6 只在当前工作台内附带上次回复的前 2000 字，切换助手会清除该上下文。接续历史对话可使用高级工具。
+
+### 可选的 Fon 隔离模式 (API)
+
+**「Codex · Fon 隔离运行 (API)」** 使用 Linux bubblewrap。Windows 版通过本机 WSL 2 的 Ubuntu 运行随包提供的 Linux 版 Fon。首次使用前双击解压目录内的 `setup-codex.cmd`，按 Y 从官方 npm 下载 `@openai/codex@0.179.0-linux-x64`。脚本先核对 SHA-512，再把 Codex、bubblewrap 和 rg 放入 `linux` 子目录。重开 Fon 后生效。此步骤不需要 API 密钥，不会全局安装程序。下载或验证失败时，请重新解压到空目录再试。工作目录是临时导出的副本。系统目录只读，用户目录和临时目录每轮重建。原项目、其他副本、桌面登录、历史会话和用户配置不挂载。普通项目检查仍使用 Windows AppContainer 或 Linux bubblewrap，且不导入检查生成的文件。
 
 **授权范围**。回车后请核对提示词、程序、模型和副本，按 Y 才启动。F6 可以选择附带本次工作台内上次回复的前 2000 字，或从空白上下文开始。Codex 也可能把项目代码、项目说明和命令输出发给模型。密钥格式和敏感文件名检查不能保证拦下所有隐私信息。请使用可信项目，移除不能发给模型的数据。
 
@@ -14,6 +28,7 @@
 
 | 入口 | 工作环境 | 联网 |
 | --- | --- | --- |
+| 工作台的 ChatGPT 登录 | 本机 Codex 权限，临时文件副本 | 每轮授权，使用 ChatGPT 额度 |
 | 工作台的隔离版 Codex | 临时副本和离线网络命名空间 | 每轮确认，由宿主转发模型请求 |
 | 工作台 F10 | 本地诊断 | 另行授权一次只读提问 |
 | 高级工具的交互式 Codex | 本机 CLI，使用本机登录和会话 | 明确选择并确认后，在 Fon 沙箱外运行 |
@@ -22,7 +37,7 @@
 
 ## 打包本地预览
 
-Windows x64 使用 PowerShell 7.4、Rust 的 `x86_64-unknown-linux-musl` 目标和以下命令。需要已安装 WSL 2 和名为 `Ubuntu` 的发行版。项目和程序需在 WSL 默认挂载的本机盘符上。脚本校验包的 SHA-512，仅解包所需文件。没有全局安装步骤。
+本机登录模式可直接运行 `.\scripts\package.ps1 -Preview`。另需带上 API 隔离工具时，Windows x64 使用 PowerShell 7.4、Rust 的 `x86_64-unknown-linux-musl` 目标和以下命令。需要已安装 WSL 2 和名为 `Ubuntu` 的发行版。项目和程序需在 WSL 默认挂载的本机盘符上。脚本校验包的 SHA-512，仅解包所需文件。没有全局安装步骤。
 
 ```powershell
 New-Item -ItemType Directory -Force -Path target

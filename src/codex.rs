@@ -2,6 +2,7 @@
 //! into the repository or guess a conversation with a global --last.
 mod branch;
 pub(crate) mod bridge;
+pub(crate) mod local;
 pub(crate) mod turn;
 use crate::{Result, Task, directory, tr};
 use chrono::{DateTime, Local};

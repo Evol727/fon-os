@@ -1,31 +1,42 @@
 # Fon OS
 
-**选择助手 → 说出需求 → 查看成果**
+**打开项目 → 说出需求 → 查看成果**
 
 自动准备副本和存档，确认后才写回原项目。
 
-[English](README.md) · [Windows x64 下载](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.9/fon-v0.1.0-alpha.9-windows-x86_64.zip) · [Linux x64 下载](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.9/fon-v0.1.0-alpha.9-linux-x86_64.tar.gz) · [发行说明](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.9) · [反馈](https://github.com/Evol727/fon-os/issues)
+[English](README.md) · [Windows x64 下载](https://github.com/Evol727/fon-os/releases/download/v0.2.0/fon-v0.2.0-windows-x86_64.zip) · [Linux x64 下载](https://github.com/Evol727/fon-os/releases/download/v0.2.0/fon-v0.2.0-linux-x86_64.tar.gz) · [发行说明](https://github.com/Evol727/fon-os/releases/tag/v0.2.0) · [反馈](https://github.com/Evol727/fon-os/issues)
 
-**v0.1.0-alpha.9 · 预发布版**　普通文件夹无需 Git 即可存档、读档和写回。工作台可在隔离环境里运行 Codex。[核对 SHA-256](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.9/SHA256SUMS)
+**v0.2.0**　已经用 ChatGPT 登录 Codex？打开项目后直接输入需求。这个入口在 Windows 上无需 WSL、独立 API 密钥或额外的安装脚本。[核对 SHA-256](https://github.com/Evol727/fon-os/releases/download/v0.2.0/SHA256SUMS)
 
 ## 开始使用工作台
 
 Windows 请完整解压，双击 `fon.exe`。Linux 解压后运行 `./fon studio`，离线沙箱需要 bubblewrap。离线演示、普通文件夹存档和读档无需 AI 账号。源码构建用 `cargo run --locked --release -- studio`。
 
-**先试离线演示**。按 **D → 回车** 修改包邮门槛，再按 **C → 回车** 补一个测试。**V** 查看实际差异，**D → Y** 只回退第二轮。演示使用临时项目和预设脚本，只检查源码文本。
+1. **打开项目**。选「继续」，或按 **P** 粘贴可信的项目路径。浏览目录时选「用当前文件夹开始」。想从零开始，在项目外按 **N** 新建文件夹。打开失败时，回车重试、Esc 返回、P 修改路径。
+2. **说出需求**。检测到本机 Codex 后，工作台默认选择「Codex · ChatGPT 登录」。例如输入「给首页加一个深色模式，保留现有布局」，按回车核对内容和权限，按 **Y** 仅允许本轮。Fon 先存档，再通过本机客户端检查登录。**Esc** 请求停止，**F3** 停止并锁定离线至退出。
+3. **查看成果**。按 **V** 看文件差异，**L** 看检查结果，**C** 继续优化，**D → Y** 从本轮前的存档恢复到新副本。任务失败时按 **C** 可修改原需求再试。**回车 → Y** 将副本中积累的全部修改写回原项目，不自动提交。写回后按 **C** 接着做下一项任务。
 
-1. **打开项目**。按 **P** 粘贴路径，或进入可信的本地目录，选「用当前文件夹开始」。想从零开始，在项目以外的目录按 **N**，输入新文件夹名并回车。Git 子目录可打开所属项目。打开失败时回车重试、Esc 返回原位置、P 修改路径。
-2. **选择助手**。按 **F7** 选择「Codex · 隔离运行」或「本地检查」。**F6** 选择新对话或附带上次回复的前 2000 字。上下文只留在本次工作台中，授权前可核对。
-3. **输入需求**。回车查看本次请求和数据范围，再按 **Y** 授权并自动存档。模型可能收到代码和命令输出，API 单独计费。**Esc** 请求停止，**F3** 锁定离线。隔离、授权或请求失败会停止，不会自动启动外部助手。
-4. **查看成果**。**V** 查看全部文件差异，**L** 看检查输出，**C** 继续优化。**D** 从本轮前的存档恢复到新副本。接受时用 **回车 → Y** 写回副本内的全部改动，包含此前积累的修改，不自动提交。写回后按 **C** 用最新文件开始下一项任务。读档只恢复文件。
+**首次使用**　请先在本机 [Codex](https://developers.openai.com/codex/cli/) 中[使用 ChatGPT 登录](https://developers.openai.com/codex/auth)。Windows 优先使用桌面应用附带的 `codex.exe`，也可用 PATH 中的原生程序。Linux 需要 PATH 中的 `codex`。首页 **F1** 可查看程序路径。若登录未被识别，请核对同一客户端的 `codex login status`。在 Windows 上请先完成 Codex 自己的沙箱设置。
 
-### 隔离版 Codex 的准备
+| 按 F7 选择 | 需要什么 | 运行范围 |
+| --- | --- | --- |
+| Codex · ChatGPT 登录 | 本机 Codex 和 ChatGPT 账号额度 | 在临时副本里运行，由 Codex 管理权限，位于 Fon 沙箱外 |
+| Codex · Fon 隔离运行 (API) | 单独计费的 API 密钥和隔离工具 | 临时副本，命令离线，Fon 转发模型请求 |
+| 本地检查 | 无需 AI 账号 | 离线检查副本 |
+
+使用在线助手时，代码和命令输出可能发送给 OpenAI。请移除不应发送的数据，只打开可信项目。登录模式允许 Codex 在自身权限范围内访问本机文件。失败时 Fon 会停下来，不自动切换模式。详细限制见[联网范围](docs/networking.zh-CN.md)。
+
+**接着聊**　按 **F6** 可选新对话或附带本次工作台上次回复的前 2000 字。切换助手会清除这段上下文，保留草稿。想接续原项目完整对话，请用 **F1 高级工具 → F7**。读档只恢复文件。
+
+**先试离线演示**　按 **D → 回车** 修改包邮门槛，再按 **C → 回车** 补一个测试。**V** 查看实际差异，**D → Y** 只回退第二轮。演示使用临时项目和预设脚本，只检查源码文本。
+
+### 可选的 Fon 隔离模式 (API)
 
 **Windows x64** 需要 WSL 2 和名为 `Ubuntu` 的发行版。在解压目录双击 `setup-codex.cmd`，按 Y 从官方 npm 下载约 155 MiB 的 Codex 工具，校验通过后重开 Fon。安装只影响解压目录。保留 `linux` 文件夹，使用本机盘符和默认的 `/mnt` 挂载。
 
 Linux x64 需要可直接运行的原生 Codex 二进制文件与 bubblewrap。两端都需要系统 curl 和宿主环境变量 `FON_OPENAI_API_KEY`。不要把密钥写进项目、聊天或启动脚本。桌面登录不会转入隔离环境。缺少这些条件仍可用离线功能。
 
-每轮最多 12 次模型请求。只有 Fon 的宿主连接器能向固定的 OpenAI 接口发出它核准的请求。项目检查仍在 Windows AppContainer 或 Linux bubblewrap 中离线执行。见[联网范围与限制](docs/networking.zh-CN.md)。
+此模式每轮最多 12 次模型请求。只有 Fon 的宿主连接器能向固定的 OpenAI 接口发出它核准的请求。项目检查仍在 Windows AppContainer 或 Linux bubblewrap 中离线执行。见[联网范围与限制](docs/networking.zh-CN.md)。
 
 ### 已经做到一半的项目
 
@@ -131,7 +142,7 @@ fon --sandbox compare --json A B -- findstr.exe /L hello result.txt
 - Linux 需要安装 bubblewrap（Ubuntu 可用 `sudo apt install bubblewrap`）并允许用户命名空间。可以试试 `fon --sandbox run A -- sh -c 'echo hello > result.txt'`。系统程序目录只读，工作目录为 `/work`，临时目录为 `/tmp`。
 - `run`、`agent`、`compare`、终端界面的助手和测试都使用同一规则。沙箱启动失败会停止执行。沙箱不联网，不接收交互输入，不传入本机登录凭据和任意环境变量。程序仍能读取 `FON_TASK`、`FON_BASE`，助手还会得到 `FON_SAVE`。需要联网、交互登录或依赖本机缓存的工具可能无法运行。
 - 每次命令都在临时目录运行。命令成功后，Fon 会校验文件，再将改动带回选中的副本。命令失败、取消、出现链接或保留路径、检测到副本被同时修改，都会放弃导入。写回原项目仍需另行确认。
-- **敏感路径保护**会排除 `.env`、`.env.*`、`.ssh`、`.aws`、`.npmrc`、常见凭据文件和 `.pem`、`.key`、`.pfx` 等密钥文件，即使它们已被 Git 跟踪。具体见[文件名匹配规则](https://github.com/Evol727/fon-os/blob/v0.1.0-alpha.9/src/protection.rs)。此外还排除 `.git` 和新增的忽略文件。沙箱内创建受保护的路径，或改动任何目录里的 `.gitignore`、`.gitattributes`，整次改动都不会导入。暂不支持 Git 过滤器属性，以及合计超过 8 MiB 的 Git 规则文件。
+- **敏感路径保护**会排除 `.env`、`.env.*`、`.ssh`、`.aws`、`.npmrc`、常见凭据文件和 `.pem`、`.key`、`.pfx` 等密钥文件，即使它们已被 Git 跟踪。具体见[文件名匹配规则](https://github.com/Evol727/fon-os/blob/v0.2.0/src/protection.rs)。此外还排除 `.git` 和新增的忽略文件。沙箱内创建受保护的路径，或改动任何目录里的 `.gitignore`、`.gitattributes`，整次改动都不会导入。暂不支持 Git 过滤器属性，以及合计超过 8 MiB 的 Git 规则文件。
 - **每条沙箱命令从启动起默认限时 300 秒**。在子命令前加 `--timeout 60` 就会开启沙箱并改为 60 秒。也可以用环境变量 `FON_TIMEOUT_SECS` 设置沙箱时限。只接受 1 到 86400 的整数秒，命令行参数优先。超时后停止执行，放弃改动并返回 124。比较多个副本时，该行记录 124，后续副本继续运行。宿主模式和 Git 准备阶段不计时。
 - 保护规则按名称匹配。写在其他文件内容或命令参数里的密钥仍可能被读取。本机副本、存档和差异也可能包含敏感文件，请把凭据放在项目外。强行关闭 Fon 可能在磁盘上留下临时副本。
 - 请使用可信的原仓库、Git 配置和系统工具。Fon 的 Git 操作在宿主上执行。系统对应用开放的资源仍可能可读，沙箱没有完整的 CPU、内存或磁盘配额。命令输出按文本处理，标准输出和错误各保留前 64 KiB。沙箱演示仅检查源码文本。

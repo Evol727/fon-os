@@ -332,9 +332,7 @@ impl Home {
                             (Enter, Item::Demo) => return Ok(Some(Choice::Demo)),
                             (Enter, Item::Project(i)) => {
                                 let path = self.projects.items[i].path.clone();
-                                if !path.join(".git").exists()
-                                    && !(self.access.guided && path.join(".fon/tasks").is_dir())
-                                {
+                                if !can_open(&path, self.access.guided) {
                                     self.page = Page::Locate {
                                         value: String::new(),
                                         index: i,
@@ -1402,8 +1400,11 @@ mod tests {
         assert_eq!(project, root.join("我的 Fon QPD"));
         assert!(!project.join(".git").exists());
         assert!(crate::snapshot::create_folder(&root, "我的 Fon QPD").is_err());
-        crate::workspace::ensure_storage(&project).unwrap();
         ui.projects = Projects::read(Some(root.join("prefs")));
+        ui.projects.remember(&project, "").unwrap();
+        ui.start();
+        assert!(matches!(ui.key(KeyCode::Enter).unwrap(), Some(Choice::Open(p)) if p==project));
+        crate::workspace::ensure_storage(&project).unwrap();
         ui.projects.remember(&project, "A").unwrap();
         ui.start();
         assert!(matches!(ui.key(KeyCode::Enter).unwrap(), Some(Choice::Open(p)) if p==project));

@@ -1,12 +1,12 @@
 # Fon OS
 
-**Choose an agent → Describe the task → Review the result**
+**Open a project → Describe the task → Review the result**
 
 Fon prepares a copy and saves your files before each turn. You decide which changes reach the original project.
 
-[简体中文](README.zh-CN.md) · [Windows x64](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.9/fon-v0.1.0-alpha.9-windows-x86_64.zip) · [Linux x64](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.9/fon-v0.1.0-alpha.9-linux-x86_64.tar.gz) · [Release notes](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.9) · [Feedback](https://github.com/Evol727/fon-os/issues)
+[简体中文](README.zh-CN.md) · [Windows x64](https://github.com/Evol727/fon-os/releases/download/v0.2.0/fon-v0.2.0-windows-x86_64.zip) · [Linux x64](https://github.com/Evol727/fon-os/releases/download/v0.2.0/fon-v0.2.0-linux-x86_64.tar.gz) · [Release notes](https://github.com/Evol727/fon-os/releases/tag/v0.2.0) · [Feedback](https://github.com/Evol727/fon-os/issues)
 
-**v0.1.0-alpha.9 · Pre-release** adds Git-free folder snapshots and isolated Codex turns in Studio. [Verify downloads with SHA-256](https://github.com/Evol727/fon-os/releases/download/v0.1.0-alpha.9/SHA256SUMS).
+**v0.2.0** brings your existing ChatGPT sign-in to Studio. On Windows, this mode needs neither WSL nor a separate API key. [Verify downloads with SHA-256](https://github.com/Evol727/fon-os/releases/download/v0.2.0/SHA256SUMS).
 
 ## Start in Studio
 
@@ -15,11 +15,21 @@ Extract the entire Windows archive and open `fon.exe`. On Linux, install bubblew
 Try **D → Enter** for a scripted shipping edit, then **C → Enter** to add a test. **V** shows the diff. **D → Y** restores the files from before the last turn in a new copy. The demo uses a temporary project and checks source text only.
 
 1. Press **P** to paste a trusted folder path, browse to **Use this folder**, or open the containing Git project from a subfolder. To start from scratch, browse outside a Git project and press **N** to create a new folder. If opening fails, press Enter to retry, Esc to return to the same selection, or P to edit the path.
-2. **F7** selects isolated Codex or offline checks. **F6** chooses a fresh turn or includes up to 2,000 characters of the previous reply. Type a request and review the prompt and permissions. Approving a turn saves first. Code and command output may reach OpenAI and incur API charges.
-3. Follow live events or request a stop with **Esc**. **L** shows check output. Recognized Cargo, Node or Python checks run offline and cannot import their edits. A whitespace-only check means tests did not run.
-4. Review the full diff with **V**, refine with **C** or restore with **D**. **Enter → Y** applies all accumulated changes to the original without committing. Press **C** after applying to start the next task with the updated files. File restores do not rewind conversations.
+2. Describe the change. Studio selects **Codex · ChatGPT login** when a local CLI is available. Press **Enter** to review the request and **Y** to allow one turn. Fon saves your work and checks the login before sending the task.
+3. Follow live events. **Esc** requests a stop. **F3** also locks Studio offline until exit. **L** shows check output. Recognized Cargo, Node or Python checks run offline and discard their edits. A whitespace-only check means no project tests ran.
+4. Review the full diff with **V**, refine with **C** or restore with **D**. If a turn fails, **C** reopens your draft. **Enter → Y** applies all accumulated changes to the original without committing. Press **C** after applying to start the next task with the updated files. File restores do not rewind conversations.
 
-### Isolated Codex
+Install [Codex](https://developers.openai.com/codex/cli/) and [sign in with ChatGPT](https://developers.openai.com/codex/auth). Windows prioritizes the desktop app’s bundled CLI, then a native `codex.exe` on PATH. Complete the Codex Windows sandbox setup first. Linux uses `codex` on PATH. **F1** on Home shows the CLI location. Check the same executable with `codex login status` if sign-in fails.
+
+| F7 mode | Requirements | Where it runs |
+| --- | --- | --- |
+| Codex · ChatGPT login | Local CLI and ChatGPT allowance | Temporary checkout outside Fon’s sandbox. Codex governs access to local files. |
+| Codex · Fon sandbox (API) | Separately billed API key and isolation tools | Temporary checkout. Offline commands and a host model connector. |
+| Offline checks | No AI account | Local checks in a disposable copy |
+
+Only open trusted projects. Code and command output may reach OpenAI in either online mode. Remove private data first. A failed turn never switches providers. **F6** starts fresh or includes up to 2,000 characters of the previous reply from this Studio session. Selecting another assistant clears that context and keeps the draft. To fork an existing project chat use **F1 Advanced → F7**.
+
+### Optional Fon sandbox (API)
 
 Windows x64 requires a WSL 2 distribution named `Ubuntu` and the default drive mounts. Run `setup-codex.cmd` from the extracted folder and press Y to fetch about 155 MiB from the official npm registry. It verifies SHA-512 before extracting the tools next to the Linux helper. Keep the `linux` folder and restart Fon. Linux needs bubblewrap and a native Codex executable. Both use system curl and `FON_OPENAI_API_KEY` on the host. The CLI gets an ephemeral home inside a network namespace. Only the host connector sends approved requests to the OpenAI Responses endpoint, up to 12 calls per turn. Studio never falls back to a host agent. Desktop chat history and login stay separate. For the Windows local kit see [build instructions in Chinese](docs/networking.zh-CN.md#打包本地预览).
 
@@ -109,7 +119,7 @@ fon --sandbox compare --json A B -- grep hello result.txt
 - Windows PowerShell can report `C:\` as its location in an AppContainer. Use `[Environment]::CurrentDirectory` for the process working directory and `[IO.File]::ReadAllText('filename')` to read a file relative to it.
 - Isolation covers `run`, `agent`, `compare`, dashboard checks and assistant launches. Setup failures stop execution. Tools run offline with closed stdin and a minimal environment including `FON_TASK`, `FON_BASE` and, for assistants, `FON_SAVE`. Tools requiring login, interactive input, network or host caches may fail.
 - Each command gets a temporary checkout. Fon imports a patch into the selected copy only after a successful exit and validation. Failure, cancellation, links, reserved paths or a conflicting workspace edit stop import. Applying changes to the original is separate.
-- **Protected paths** include `.env`, `.env.*`, `.ssh`, `.aws`, `.npmrc`, credential files and common key extensions such as `.pem`, `.key` and `.pfx`, even when tracked. See the [case-insensitive name rules](https://github.com/Evol727/fon-os/blob/v0.1.0-alpha.9/src/protection.rs). The checkout also excludes `.git` and new ignored files. Returning protected files or changing any `.gitignore` or `.gitattributes` rejects the entire patch. Git filter attributes and rule files totaling over 8 MiB are unsupported.
+- **Protected paths** include `.env`, `.env.*`, `.ssh`, `.aws`, `.npmrc`, credential files and common key extensions such as `.pem`, `.key` and `.pfx`, even when tracked. See the [case-insensitive name rules](https://github.com/Evol727/fon-os/blob/v0.2.0/src/protection.rs). The checkout also excludes `.git` and new ignored files. Returning protected files or changing any `.gitignore` or `.gitattributes` rejects the entire patch. Git filter attributes and rule files totaling over 8 MiB are unsupported.
 - **Each sandbox command gets 300 seconds** from launch. Use `--timeout 60` before the subcommand to enable isolation and set a limit, or set `FON_TIMEOUT_SECS` for sandbox sessions. Values must be whole seconds from 1 to 86400. The flag takes precedence. Timeout stops the command, discards edits and returns 124. Comparisons record 124 for that row and continue. Host commands and Git preparation are outside this timer.
 - Protection matches names only. Secrets embedded in other files or passed as arguments can still reach a command. Local copies, saves and diffs can contain sensitive files. Keep credentials out of the project. Abruptly killing Fon may leave a temporary checkout on disk.
 - Use trusted repositories, Git configuration and system tools. Fon runs its own Git operations on the host. System resources accessible to applications may remain visible. There are no comprehensive CPU, memory or disk quotas. Sandbox output is text capped at 64 KiB per stream. The sandboxed demo checks source text only.

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0](https://github.com/Evol727/fon-os/releases/tag/v0.2.0) · ChatGPT in Studio · 2026-12-23
+
+- Open a project and type a task using the installed Codex CLI and ChatGPT sign-in. Windows can use the desktop CLI without WSL or an API key.
+- Review permissions before each turn. Codex manages access outside Fon's sandbox. The separate API sandbox and offline checks remain available through F7. Failed tasks never switch modes automatically.
+- Save before each turn, stage work in a temporary checkout and validate changes before import. Review the diff and confirm before writing back. Switching assistants clears reply context and keeps the draft.
+- Distinguish a reply with no new edits from earlier pending changes. Keep the original prompt for retries and reopen plain folders even without previous Fon metadata.
+- Test sign-in, cancellation, invalid edits, file import and writeback on Windows and Linux. Windows also passed a live single-turn ChatGPT edit on a temporary text file.
+
 ## [0.1.0-alpha.9](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.9) · Folder snapshots and isolated Codex · 2026-12-22
 
 - Use native file snapshots for ordinary folders and when Git is unavailable. Keep older Git copies and saves accessible with Git installed.

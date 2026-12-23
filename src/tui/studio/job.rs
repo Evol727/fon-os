@@ -12,7 +12,6 @@ use crate::{
 };
 use std::{
     fs,
-    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -36,14 +35,8 @@ pub(super) struct Outcome {
     pub log: String,
 }
 
-enum Work {
-    Codex(PathBuf),
-    Demo,
-    Inspect,
-}
-
 struct Request {
-    work: Work,
+    work: Agent,
     name: String,
     prompt: String,
     task: Task,
@@ -63,8 +56,8 @@ impl Job {
             )
             .into());
         }
-        let (work, save) = match &desk.agent {
-            Agent::Codex(path) => {
+        let save = match &desk.agent {
+            Agent::ChatGpt(path) | Agent::Isolated(path) => {
                 if !task.native() && !desk.patch.is_empty() {
                     crate::snapshot::check_edits(&task.work(), &desk.patch)?;
                 }
@@ -73,26 +66,33 @@ impl Job {
                 {
                     return Err(tr("Offline lock enabled.", "已锁定离线。").into());
                 }
-                if agent::isolated_codex().as_ref() != Some(path) {
+                let local = matches!(desk.agent, Agent::ChatGpt(_));
+                let current = if local {
+                    agent::local_codex()
+                } else {
+                    agent::isolated_codex()
+                };
+                if current.as_ref() != Some(path) {
                     return Err(tr(
-                        "Isolated tools changed. Reopen the project.",
-                        "隔离工具路径已变化，请重开项目。",
+                        "Codex path changed. Reopen the project.",
+                        "Codex 路径已变化，请重开项目。",
                     )
                     .into());
                 }
-                if !crate::connector::available() {
-                    return Err(tr("Isolated Codex requires FON_OPENAI_API_KEY and system curl.","隔离版 Codex 需要 FON_OPENAI_API_KEY 和系统 curl。不会使用桌面登录或自动转到外部。").into());
+                if !local && !crate::connector::available() {
+                    return Err(tr(
+                        "Isolated Codex needs FON_OPENAI_API_KEY and curl. F7 selects a mode.",
+                        "隔离版需要 FON_OPENAI_API_KEY 和 curl。可按 F7 另选模式。",
+                    )
+                    .into());
                 }
-                (
-                    Work::Codex(path.clone()),
-                    Save::before_agent(root, name, "codex")?,
-                )
+                Save::before_agent(root, name, if local { "codex-chatgpt" } else { "codex" })?
             }
-            Agent::Demo => (Work::Demo, Save::before_demo(root, name)?),
-            Agent::Inspect => (Work::Inspect, Save::quick(root, name)?),
+            Agent::Demo => Save::before_demo(root, name)?,
+            Agent::Inspect => Save::quick(root, name)?,
         };
         let req = Request {
-            work,
+            work: desk.agent.clone(),
             name: name.clone(),
             prompt: desk.request_text(),
             task,
@@ -151,12 +151,18 @@ impl Drop for Job {
 
 impl Request {
     fn execute(self, tx: &SyncSender<&'static str>, stop: &Arc<AtomicBool>) -> Result<Outcome> {
-        let demo = matches!(self.work, Work::Demo);
+        let demo = matches!(self.work, Agent::Demo);
         let summary = match self.work {
-            Work::Codex(cli) => {
+            Agent::ChatGpt(cli) => {
+                let Policy::Sandbox(timeout) = self.policy else {
+                    return Err("Offline checks required".into());
+                };
+                codex::local::run(&self.task, &cli, self.prompt, timeout, tx, stop)?
+            }
+            Agent::Isolated(cli) => {
                 codex::bridge::run(&self.task, &cli, self.prompt, self.policy, tx, stop)?
             }
-            Work::Demo => {
+            Agent::Demo => {
                 let _ = tx.try_send(tr("Editing the demo rule", "正在修改演示规则"));
                 let path = self.task.work().join("src/lib.rs");
                 crate::directory(&self.task.work().join("src"))?;
@@ -188,7 +194,7 @@ impl Request {
                 };
                 summary.into()
             }
-            Work::Inspect => tr(
+            Agent::Inspect => tr(
                 "Checked the current copy locally. No model was used.",
                 "仅检查当前副本，没有调用模型。",
             )

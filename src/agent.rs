@@ -34,6 +34,33 @@ fn executable(path: &Path) -> bool {
     }
 }
 
+/// Studio sends prompts via a pipe to the native CLI, never a batch interpreter.
+pub fn local_codex() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        // Prefer the CLI shipped with the desktop app to incidental PATH shims.
+        desktop_cli().or_else(|| resolve("codex.exe"))
+    }
+    #[cfg(not(windows))]
+    {
+        resolve("codex")
+    }
+}
+
+#[cfg(windows)]
+fn desktop_cli() -> Option<PathBuf> {
+    let bin = PathBuf::from(env::var_os("LOCALAPPDATA")?).join(r"OpenAI\Codex\bin");
+    if !bin.is_absolute() {
+        return None;
+    }
+    std::fs::read_dir(bin)
+        .ok()?
+        .flatten()
+        .map(|dir| dir.path().join("codex.exe"))
+        .filter(|p| executable(p))
+        .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
+}
+
 pub fn isolated_codex() -> Option<PathBuf> {
     #[cfg(windows)]
     {
@@ -79,16 +106,7 @@ pub fn resolve(program: &str) -> Option<PathBuf> {
     #[cfg(windows)]
     if program == "codex" {
         // The desktop app's bundled CLI may not be on PATH in a new terminal.
-        let bin = PathBuf::from(env::var_os("LOCALAPPDATA")?).join(r"OpenAI\Codex\bin");
-        if !bin.is_absolute() {
-            return None;
-        }
-        return std::fs::read_dir(bin)
-            .ok()?
-            .flatten()
-            .map(|dir| dir.path().join("codex.exe"))
-            .filter(|p| executable(p))
-            .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
+        return desktop_cli();
     }
     None
 }

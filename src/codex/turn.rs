@@ -13,8 +13,8 @@ use std::{
 pub(crate) struct Reply {
     pub text: String,
     pub thread: Option<String>,
-    completed: bool,
-    failed: bool,
+    pub(super) completed: bool,
+    pub(super) failed: bool,
 }
 
 impl Reply {
@@ -59,7 +59,10 @@ impl Reply {
     }
 }
 
-fn read_events(stream: impl Read, progress: SyncSender<&'static str>) -> io::Result<Reply> {
+pub(super) fn read_events(
+    stream: impl Read,
+    progress: SyncSender<&'static str>,
+) -> io::Result<Reply> {
     let mut reader = BufReader::new(stream);
     let mut reply = Reply::default();
     let mut line = Vec::new();

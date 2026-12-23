@@ -6,7 +6,7 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Command, ExitStatus},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,8 +115,9 @@ impl Drop for Scratch {
 
 impl Scratch {
     fn new(work: &Path) -> Result<Self> {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-        let path = work.with_file_name(format!(".sandbox-{}-{nonce}", std::process::id()));
+        let mut bytes = [0u8; 16];
+        getrandom::getrandom(&mut bytes).map_err(|_| "Could not name temporary copy")?;
+        let path = work.with_file_name(format!(".sandbox-{:032x}", u128::from_le_bytes(bytes)));
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
@@ -243,12 +244,61 @@ impl Drop for Child {
 }
 pub struct Run {
     child: Child,
+    checkout: Checkout,
+    outbox: Option<Box<crate::relay::Outbox>>,
+}
+
+/// A disposable copy with checked import. This alone provides no OS isolation.
+pub(crate) struct Checkout {
     scratch: Scratch,
     work: PathBuf,
     base: String,
     before: Before,
     rules: protection::Rules,
-    outbox: Option<Box<crate::relay::Outbox>>,
+}
+
+impl Checkout {
+    pub(crate) fn temporary(task: &Task) -> Result<Self> {
+        // Keep the CLI outside the repository and its parent project configuration.
+        let temp = std::env::temp_dir();
+        if !temp.is_absolute() {
+            return Err("Absolute temporary directory required".into());
+        }
+        let scratch = Scratch::new(&temp.join("work"))?;
+        fs::create_dir(scratch.0.join("work"))?;
+        Self::prepare(task, scratch)
+    }
+
+    fn prepare(task: &Task, scratch: Scratch) -> Result<Self> {
+        let work = task.work();
+        directory(&work)?;
+        let guest = scratch.0.join("work");
+        let before = if task.native() {
+            let (_, current) = task.trees()?;
+            current.export(&guest)?;
+            Before::Folder(current)
+        } else {
+            let before = git::sandbox_snapshot(&work, &task.base)?;
+            git::export(&work, &before, &guest, &scratch.0.join("index"))?;
+            Before::Git(before)
+        };
+        let rules = validate_tree(&guest)?;
+        Ok(Self {
+            scratch,
+            work,
+            base: task.base.clone(),
+            before,
+            rules,
+        })
+    }
+
+    pub(crate) fn path(&self) -> PathBuf {
+        self.scratch.0.join("work")
+    }
+
+    pub(crate) fn import(&self) -> Result<()> {
+        self.import_with_outbox(None)
+    }
 }
 
 impl Run {
@@ -296,16 +346,7 @@ impl Run {
         }
         #[cfg(not(windows))]
         fs::create_dir(&guest)?;
-        let before = if task.native() {
-            let (_, current) = task.trees()?;
-            current.export(&guest)?;
-            Before::Folder(current)
-        } else {
-            let before = git::sandbox_snapshot(&work, &task.base)?;
-            git::export(&work, &before, &guest, &scratch.0.join("index"))?;
-            Before::Git(before)
-        };
-        let rules = validate_tree(&guest)?;
+        let checkout = Checkout::prepare(task, scratch)?;
         let mut outbox = None;
         let mut prepare = |cmd: &mut Command| -> Result<()> {
             guest_env(cmd, requested);
@@ -323,7 +364,7 @@ impl Run {
                 #[cfg(windows)]
                 {
                     let container = container.ok_or("Missing AppContainer")?;
-                    let tmp = scratch.0.join("tmp");
+                    let tmp = checkout.scratch.0.join("tmp");
                     container.create_temp(&tmp)?;
                     let mut cmd = windows_command(requested, &guest, &tmp)?;
                     prepare(&mut cmd)?;
@@ -345,11 +386,7 @@ impl Run {
             };
         let run = Self {
             child,
-            scratch,
-            work,
-            base: task.base.clone(),
-            before,
-            rules,
+            checkout,
             outbox,
         };
         Ok((run, out, err, input))
@@ -363,7 +400,13 @@ impl Run {
     }
 
     pub fn import(&self) -> Result<()> {
-        let guest = self.scratch.0.join("work");
+        self.checkout.import_with_outbox(self.outbox.as_deref())
+    }
+}
+
+impl Checkout {
+    fn import_with_outbox(&self, outbox: Option<&crate::relay::Outbox>) -> Result<()> {
+        let guest = self.path();
         if validate_tree(&guest)? != self.rules {
             return Err(tr(
                 "Sandbox changed .gitignore or .gitattributes. Changes discarded.",
@@ -373,12 +416,7 @@ impl Run {
         }
         // Validate untrusted data only after the job has stopped. Remove the
         // temporary message before generating a patch, even for new files.
-        let post = self
-            .outbox
-            .as_ref()
-            .map(|o| o.take())
-            .transpose()?
-            .flatten();
+        let post = outbox.map(|o| o.take()).transpose()?.flatten();
         directory(&self.work)?;
         match &self.before {
             Before::Git(tree) => git::import(&self.work, &self.base, tree, &guest)?,
@@ -387,7 +425,7 @@ impl Run {
                 tree.apply(&self.work, &after, false, false)?;
             }
         }
-        if let (Some(outbox), Some(post)) = (&self.outbox, post) {
+        if let (Some(outbox), Some(post)) = (outbox, post) {
             outbox.commit(post)?;
         }
         Ok(())

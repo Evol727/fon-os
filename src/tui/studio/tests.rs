@@ -16,6 +16,63 @@ fn studio() -> Access {
 }
 
 #[test]
+fn chatgpt_has_its_own_consent_and_does_not_mix_context() {
+    let root = crate::demo::create_temp_project("login-choice").unwrap();
+    let mut history = Projects::default();
+    let mut d = Desk::new(&root, studio(), &history, false).unwrap();
+    d.choices = vec![
+        Agent::ChatGpt(PathBuf::from("example.exe")),
+        Agent::Isolated(root.join("linux/codex")),
+        Agent::Inspect,
+    ];
+    d.agent = d.choices[0].clone();
+    d.insert("修复首页\n保留原来的布局");
+    let draft = d.prompt.clone();
+    d.key(Enter, &mut history).unwrap();
+    assert_eq!(d.page, Page::Consent);
+    d.key(Char('y'), &mut history).unwrap();
+    assert!(d.job.is_none());
+    let consent = render(&mut d, 100, 26);
+    assert!(consent.contains("ChatGPT") && consent.contains("example.exe"));
+    assert!(!consent.contains("FON_OPENAI_API_KEY"));
+    d.key(Esc, &mut history).unwrap();
+    assert_eq!(d.prompt, draft);
+    d.last_reply = "prior text".into();
+    d.include_reply = true;
+    assert!(d.request_text().contains("prior text"));
+    d.key(F(7), &mut history).unwrap();
+    d.key(Down, &mut history).unwrap();
+    d.key(Enter, &mut history).unwrap();
+    assert!(matches!(d.agent, Agent::Isolated(_)));
+    assert_eq!(d.prompt, draft);
+    assert!(!d.request_text().contains("prior text"));
+    d.key(F(3), &mut history).unwrap();
+    assert!(d.choices == vec![Agent::Inspect]);
+    assert!(Save::list(&root).unwrap().is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn chatgpt_rejects_a_secret_and_rechecks_the_executable_before_saving() {
+    let root = crate::demo::create_temp_project("login-guard").unwrap();
+    let mut history = Projects::default();
+    let mut d = Desk::new(&root, studio(), &history, false).unwrap();
+    d.agent = Agent::ChatGpt(root.join("unverified"));
+    d.insert("sk-example-not-a-real-token");
+    d.key(Enter, &mut history).unwrap();
+    assert_eq!(d.page, Page::Write);
+    d.prompt.clear();
+    d.cursor = 0;
+    d.insert("check");
+    d.key(Enter, &mut history).unwrap();
+    render(&mut d, 100, 30);
+    assert!(d.key(Char('y'), &mut history).is_err());
+    assert!(d.job.is_none() && d.prompt == "check");
+    assert!(Save::list(&root).unwrap().is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn folder_starts_without_a_commit_and_can_continue_after_writeback() {
     let dir = crate::demo::create_temp_project("next-task").unwrap();
     let root = dir.join("新起点");
@@ -54,7 +111,7 @@ fn guided_diagnosis_is_scoped_to_this_turn_and_never_inherits_a_prompt() {
     let root = demo::project().unwrap();
     let mut history = Projects::default();
     let mut d = Desk::new(&root, studio(), &history, false).unwrap();
-    d.agent = Agent::Codex(root.join("codex"));
+    d.agent = Agent::Isolated(root.join("codex"));
     d.insert("sk-example-fixture-only");
     d.key(Enter, &mut history).unwrap();
     assert!(d.page == Page::Write && !d.notice.is_empty() && d.job.is_none());
@@ -81,6 +138,8 @@ fn guided_diagnosis_is_scoped_to_this_turn_and_never_inherits_a_prompt() {
         finding: smart::Finding::MissingDependency,
         log: "PRIVATE_LOG".into(),
     });
+    let result = render(&mut d, 96, 25);
+    assert!(result.contains(tr("No file changes this turn", "本轮没有文件改动")));
     d.key(F(10), &mut history).unwrap();
     let preview = render(&mut d, 90, 25);
     assert!(preview.contains(smart::Finding::MissingDependency.label()));
@@ -132,7 +191,7 @@ fn responsive_task_view_resizes_and_keeps_the_draft() {
     let root = demo::project().unwrap();
     let mut history = Projects::default();
     let mut d = Desk::new(&root, studio(), &history, false).unwrap();
-    let agent = Agent::Codex(root.join("codex"));
+    let agent = Agent::ChatGpt(root.join("codex"));
     d.agent = agent.clone();
     d.choices.insert(0, agent);
     d.insert("中文 qdf Y\tQ");

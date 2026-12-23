@@ -230,6 +230,48 @@ fn job() -> io::Result<OwnedHandle> {
     }
 }
 
+/// Contain the lifetime of a local CLI and its descendants. This does not
+/// change its permissions. Attach before sending any task through stdin.
+pub struct ProcessGroup(OwnedHandle);
+
+impl ProcessGroup {
+    pub fn track(child: &std::process::Child) -> io::Result<Self> {
+        let group = job()?;
+        // SAFETY: both handles are live and remain owned across the call.
+        unsafe {
+            check(AssignProcessToJobObject(
+                group.as_raw_handle(),
+                child.as_raw_handle(),
+            ))?
+        };
+        Ok(Self(group))
+    }
+
+    pub fn finish(&self) -> io::Result<()> {
+        let handle = self.0.as_raw_handle();
+        // SAFETY: the handle is our private job. Query the matching fixed-size
+        // structure before allowing the parent to import any changed files.
+        unsafe {
+            check(TerminateJobObject(handle, 1))?;
+            for _ in 0..200 {
+                let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = std::mem::zeroed();
+                check(QueryInformationJobObject(
+                    handle,
+                    JobObjectBasicAccountingInformation,
+                    (&raw mut info).cast(),
+                    size_of_val(&info) as u32,
+                    null_mut(),
+                ))?;
+                if info.ActiveProcesses == 0 {
+                    return Ok(());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        Err(io::ErrorKind::TimedOut.into())
+    }
+}
+
 pub struct Child {
     job: OwnedHandle,
     process: OwnedHandle,

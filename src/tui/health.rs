@@ -8,6 +8,7 @@ use std::path::PathBuf;
 pub(super) struct Health {
     pub git: Option<PathBuf>,
     pub codex: Option<PathBuf>,
+    pub isolated: bool,
     pub sandbox: bool,
 }
 
@@ -34,7 +35,8 @@ impl Health {
     pub fn detect() -> Self {
         Self {
             git: agent::resolve(if cfg!(windows) { "git.exe" } else { "git" }),
-            codex: agent::isolated_codex(),
+            codex: agent::local_codex(),
+            isolated: agent::isolated_codex().is_some(),
             sandbox: sandbox_prerequisites(),
         }
     }
@@ -54,7 +56,7 @@ impl Health {
             } else {
                 tr("  Git optional", "  Git 可选").fg(DIM)
             },
-            status("Codex", self.codex.is_some()),
+            status("Codex", self.codex.is_some() || self.isolated),
             if self.sandbox {
                 tr("  Sandbox ✓", "  沙箱 ✓").fg(MINT)
             } else {
@@ -98,13 +100,13 @@ impl Health {
             7,
             Line::from(if self.codex.is_some() {
                 tr(
-                    "Isolated mode uses FON_OPENAI_API_KEY, billed separately.",
-                    "隔离模式需要 FON_OPENAI_API_KEY，API 单独计费。",
+                    "Local CLI found. ChatGPT login checked after consent.",
+                    "已找到本机客户端，授权后检查 ChatGPT 登录。",
                 )
             } else {
                 tr(
-                    "Windows needs WSL Ubuntu and the Linux kit. Linux needs Codex and bwrap.",
-                    "Windows 需 WSL Ubuntu 和随附 Linux 工具，Linux 需 Codex 和 bwrap。",
+                    "Install Codex and sign in with ChatGPT. Press R to refresh.",
+                    "请安装 Codex 并用 ChatGPT 登录，按 R 重新检查。",
                 )
             })
             .fg(DIM),
@@ -149,10 +151,22 @@ impl Health {
             f,
             area,
             11,
-            Line::from(tr(
-                "Save and load work offline without Git.",
-                "存档和读档可以离线使用，无需 Git 和 AI 账号。",
-            ))
+            Line::from(if self.isolated {
+                tr(
+                    "Optional Fon sandbox uses an API key and curl.",
+                    "可选的 Fon 隔离模式需要 API 密钥和 curl。",
+                )
+            } else if cfg!(windows) {
+                tr(
+                    "Optional API mode needs WSL Ubuntu and setup-codex.cmd.",
+                    "可选 API 模式需 WSL Ubuntu 和 setup-codex.cmd。",
+                )
+            } else {
+                tr(
+                    "Optional API mode needs Codex and bubblewrap.",
+                    "可选 API 模式需 Codex 和 bubblewrap。",
+                )
+            })
             .fg(DIM),
         );
     }

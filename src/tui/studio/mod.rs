@@ -15,14 +15,37 @@ use std::{
 
 #[derive(Clone, PartialEq)]
 enum Agent {
-    Codex(PathBuf),
+    ChatGpt(PathBuf),
+    Isolated(PathBuf),
     Inspect,
     Demo,
 }
 impl Agent {
+    fn online(&self) -> bool {
+        matches!(self, Self::ChatGpt(_) | Self::Isolated(_))
+    }
+
+    fn available(access: Access, demo: bool) -> Vec<Self> {
+        if demo {
+            return vec![Self::Demo];
+        }
+        let mut choices = Vec::new();
+        if access.can_request_network {
+            if let Some(path) = agent::local_codex() {
+                choices.push(Self::ChatGpt(path));
+            }
+            if let Some(path) = agent::isolated_codex() {
+                choices.push(Self::Isolated(path));
+            }
+        }
+        choices.push(Self::Inspect);
+        choices
+    }
+
     fn title(&self) -> &'static str {
         match self {
-            Self::Codex(_) => tr("Codex · isolated", "Codex · 隔离运行"),
+            Self::ChatGpt(_) => tr("Codex · ChatGPT login", "Codex · ChatGPT 登录"),
+            Self::Isolated(_) => tr("Codex · Fon sandbox (API)", "Codex · Fon 隔离运行 (API)"),
             Self::Inspect => tr("Offline checks", "本地检查"),
             Self::Demo => tr("Demo · local script", "演示 · 本地脚本"),
         }
@@ -72,6 +95,7 @@ struct Desk<'a> {
     coach: Option<smart::Panel>,
     events: Vec<&'static str>,
     outcome: Option<job::Outcome>,
+    changed_this_turn: bool,
     error: String,
     notice: String,
     patch: Vec<u8>,
@@ -111,15 +135,7 @@ impl<'a> Desk<'a> {
             let task = start.create(root, &name)?;
             (name, task)
         };
-        let mut choices = vec![];
-        if demo {
-            choices.push(Agent::Demo)
-        } else {
-            if let Some(path) = agent::isolated_codex().filter(|_| access.can_request_network) {
-                choices.push(Agent::Codex(path));
-            }
-            choices.push(Agent::Inspect);
-        }
+        let choices = Agent::available(access, demo);
         let agent = choices[0].clone();
         let mut notice = String::new();
         if !last.is_empty() && name != last {
@@ -149,6 +165,7 @@ impl<'a> Desk<'a> {
             coach: None,
             events: vec![],
             outcome: None,
+            changed_this_turn: false,
             error: String::new(),
             notice,
             patch: vec![],
@@ -207,7 +224,7 @@ impl<'a> Desk<'a> {
     }
 
     fn request_text(&self) -> String {
-        if !matches!(self.agent, Agent::Codex(_)) {
+        if !self.agent.online() {
             return String::new();
         }
         let scope = tr(
@@ -275,11 +292,13 @@ impl<'a> Desk<'a> {
             }
             Err(e) => self.error = e.to_string(),
         }
+        let previous = std::mem::take(&mut self.patch);
         if let Err(e) = self.refresh() {
             self.error = e.to_string();
             return;
         }
-        if matches!(self.agent, Agent::Codex(_)) {
+        self.changed_this_turn = previous != self.patch;
+        if self.agent.online() {
             if let Some(result) = &self.outcome {
                 self.last_reply = result.summary.chars().take(2000).collect();
                 self.include_reply = !self.last_reply.is_empty()
@@ -324,7 +343,7 @@ impl<'a> Desk<'a> {
             }
             return;
         }
-        if self.page != Page::Write || !matches!(self.agent, Agent::Codex(_)) {
+        if self.page != Page::Write || !self.agent.online() {
             return;
         }
         let room = 8000usize.saturating_sub(self.prompt.chars().count());
@@ -356,7 +375,9 @@ impl<'a> Desk<'a> {
             if let Some(job) = &self.job {
                 job.cancel();
             }
-            self.choices.retain(|a| !matches!(a, Agent::Codex(_)));
+            self.choices.retain(|a| !a.online());
+            self.last_reply.clear();
+            self.include_reply = false;
             self.agent = self.choices[0].clone();
             if matches!(self.page, Page::Consent | Page::Chats | Page::Agents) {
                 self.change_page(Page::Write)
@@ -408,11 +429,11 @@ impl<'a> Desk<'a> {
                         .unwrap_or(0);
                     self.change_page(Page::Agents)
                 }
-                F(6) if matches!(self.agent, Agent::Codex(_)) => {
+                F(6) if self.agent.online() => {
                     self.index = usize::from(!self.include_reply && !self.last_reply.is_empty());
                     self.change_page(Page::Chats)
                 }
-                Enter if matches!(self.agent, Agent::Codex(_)) => {
+                Enter if self.agent.online() => {
                     if self.prompt.trim().is_empty() {
                         self.notice = tr("Describe your task first.", "请先输入需求。").into();
                     } else if crate::protection::credential_literal(&self.request_text()) {
@@ -421,8 +442,16 @@ impl<'a> Desk<'a> {
                             "疑似粘贴了密钥，已阻止发送。请先移除密钥。",
                         )
                         .into();
+                    } else if matches!(self.agent, Agent::Isolated(_))
+                        && !crate::connector::available()
+                    {
+                        self.notice = tr(
+                            "API key and curl needed. F7 selects another mode.",
+                            "缺少 API 密钥或 curl。按 F7 选择其他模式。",
+                        )
+                        .into();
                     } else {
-                        self.change_page(Page::Consent)
+                        self.change_page(Page::Consent);
                     }
                 }
                 Enter => self.start()?,
@@ -468,7 +497,13 @@ impl<'a> Desk<'a> {
                             if self.index == self.choices.len() {
                                 return Ok(Some(Exit::Assistants));
                             }
-                            self.agent = self.choices[self.index].clone();
+                            let selected = self.choices[self.index].clone();
+                            if self.agent != selected {
+                                // Never forward the previous reply to a different provider.
+                                self.last_reply.clear();
+                                self.include_reply = false;
+                                self.agent = selected;
+                            }
                         } else {
                             self.include_reply = self.index == 0 && !self.last_reply.is_empty();
                         }
