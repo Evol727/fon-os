@@ -15,7 +15,7 @@ pub(super) struct Health {
 #[cfg(windows)]
 fn sandbox_prerequisites() -> bool {
     // A successful probe drops its temporary AppContainer profile immediately.
-    fon_appcontainer::Container::new().is_ok()
+    mone_appcontainer::Container::new().is_ok()
 }
 
 #[cfg(not(windows))]
@@ -153,8 +153,8 @@ impl Health {
             11,
             Line::from(if self.isolated {
                 tr(
-                    "Optional Fon sandbox uses an API key and curl.",
-                    "可选的 Fon 隔离模式需要 API 密钥和 curl。",
+                    "Optional mOne sandbox uses an API key and curl.",
+                    "可选的 mOne 隔离模式需要 API 密钥和 curl。",
                 )
             } else if cfg!(windows) {
                 tr(

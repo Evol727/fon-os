@@ -8,6 +8,7 @@ use std::{
 #[derive(Debug, PartialEq)]
 pub(super) struct Project {
     pub path: PathBuf,
+    pub label: String,
     pub favorite: bool,
     pub selected: String,
 }
@@ -61,6 +62,7 @@ impl Projects {
             let path = PathBuf::from(path);
             if recordable(&path) && projects.find(&path).is_none() {
                 projects.items.push(Project {
+                    label: super::home::project_label(&path),
                     path,
                     favorite,
                     selected: selected.into(),
@@ -85,6 +87,7 @@ impl Projects {
             existing.favorite |= old.favorite;
         } else {
             old.path = path.to_owned();
+            old.label = super::home::project_label(path);
             self.items.insert(index, old);
         }
         self.write()
@@ -118,6 +121,7 @@ impl Projects {
             0,
             Project {
                 path: path.to_owned(),
+                label: super::home::project_label(path),
                 favorite,
                 selected: selected.into(),
             },

@@ -33,68 +33,68 @@ fn help() {
     println!(
         "{}",
         tr(
-            "Fon · Try changes in a copy of your project
+            "mOne · Try changes in a copy of your project
 
-  fon home [FOLDER]                Open the project picker or a project
-  fon studio [FOLDER]              Open a folder, describe a task, review results
-  fon lang [en|zh]                 Show or save the language. F2 opens the language picker.
-  fon save A TITLE                 Save A's files, including Git-visible new files
-  fon saves                        List saves, newest first
-  fon load ID_OR_TITLE B           Restore to a NEW workspace B
-  fon agents                       Find installed coding assistants
-  fon send A B TEXT                Send a conclusion from A to B
-  fon share A KEY VALUE            Publish a project memory entry from A
-  fon context B [--after ID]       Show B's messages and current memory as JSON
-  fon agent A codex [-- ARGS...]   Save A, then start a trusted CLI in A
-  fon tui [-- COMMAND ...]         Review workspaces and optional check results
-  fon tui --demo                    Open the interactive shipping example
-  fon demo [--choose]              Try two edits in a temporary project
-  fon new A                        Copy a folder or a clean Git project
-  fon run A -- COMMAND [ARGS...]   Run a trusted program in A
-  fon fork A B                     Copy A including in-progress changes
-  fon list [--json]                List workspaces and base commits
-  fon path A                       Print A's absolute working directory
-  fon compare [--json] A B [C ...] [-- COMMAND ...]
+  mOne home [FOLDER]               Open the project picker or a project
+  mOne studio [FOLDER]             Describe a task, find a project, review results
+  mOne lang [en|zh]                Show or save the language. F2 opens the language picker.
+  mOne save A TITLE                Save A's files, including Git-visible new files
+  mOne saves                       List saves, newest first
+  mOne load ID_OR_TITLE B          Restore to a NEW workspace B
+  mOne agents                      Find installed coding assistants
+  mOne send A B TEXT               Send a conclusion from A to B
+  mOne share A KEY VALUE           Publish a project memory entry from A
+  mOne context B [--after ID]      Show B's messages and current memory as JSON
+  mOne agent A codex [-- ARGS...]  Save A, then start a trusted CLI in A
+  mOne tui [-- COMMAND ...]        Review workspaces and optional check results
+  mOne tui --demo                   Open the interactive shipping example
+  mOne demo [--choose]             Try two edits in a temporary project
+  mOne new A                       Copy a folder or a clean Git project
+  mOne run A -- COMMAND [ARGS...]  Run a trusted program in A
+  mOne fork A B                    Copy A including in-progress changes
+  mOne list [--json]               List workspaces and base commits
+  mOne path A                      Print A's absolute working directory
+  mOne compare [--json] A B [C ...] [-- COMMAND ...]
                                    Compare size and optional check results
-  fon diff A [B]                   Show base → A or A → B
-  fon apply A [--check]            Apply without staging, or only check
-  fon discard A                    Move A into .fon/archive, keeping files
+  mOne diff A [B]                  Show base → A or A → B
+  mOne apply A [--check]           Apply without staging, or only check
+  mOne discard A                   Move A into .fon/archive, keeping files
 
 Prefix a command with --sandbox for offline, non-interactive execution:
-  fon --sandbox [--timeout SECONDS] run A -- PROGRAM [ARGS...]
+  mOne --sandbox [--timeout SECONDS] run A -- PROGRAM [ARGS...]
 Timeout per sandbox command: 300 s by default. FON_TIMEOUT_SECS accepts 1–86400.
 --timeout also enables the sandbox. Timeout discards edits and returns 124.
 Also works with agent, compare, home and tui. FON_SANDBOX=1 enables it too.
 Without a sandbox, programs have host permissions. FON_LANG overrides saved language.",
-            "Fon · 在项目副本里试验
+            "mOne · 在项目副本里试验
 
-  fon home [目录]                  打开项目首页或指定的项目
-  fon studio [目录]                打开普通文件夹或 Git 项目，输入需求，查看成果
-  fon lang [en|zh]                 查看或设置语言。界面中按 F2 选择语言
-  fon save A 名称                  保存 A 的文件进度
-  fon saves                        查看存档，最新的在前
-  fon load 编号或名称 B            读档到新副本 B
-  fon agents                       查看可用的编程助手
-  fon send A B 内容                从 A 向 B 发送一条结论
-  fon share A 键 值                从 A 更新项目共享记忆
-  fon context B [--after 序号]      查看 B 的消息和当前共享记忆（JSON）
-  fon agent A codex [-- 参数...]   先存档，再在 A 中启动可信的助手
-  fon tui [-- 程序 参数...]         打开工作区面板，可附加测试命令
-  fon tui --demo                    打开包邮规则的交互演示
-  fon demo [--choose]              在临时项目体验，可自己选 A 或 B
-  fon new A                        从文件夹或干净的 Git 项目创建副本 A
-  fon run A -- 程序 [参数...]      在 A 里运行可信程序
-  fon fork A B                     把 A 当前的文件改动带到副本 B
-  fon list [--json]                列出副本、路径和起点
-  fon path A                       输出 A 的绝对路径
-  fon compare [--json] A B [C ...] [-- 程序 参数...]
+  mOne home [目录]                 打开项目首页或指定的项目
+  mOne studio [目录]               输入需求，匹配本机项目，查看成果
+  mOne lang [en|zh]                查看或设置语言。界面中按 F2 选择语言
+  mOne save A 名称                 保存 A 的文件进度
+  mOne saves                       查看存档，最新的在前
+  mOne load 编号或名称 B           读档到新副本 B
+  mOne agents                      查看可用的编程助手
+  mOne send A B 内容               从 A 向 B 发送一条结论
+  mOne share A 键 值               从 A 更新项目共享记忆
+  mOne context B [--after 序号]     查看 B 的消息和当前共享记忆（JSON）
+  mOne agent A codex [-- 参数...]  先存档，再在 A 中启动可信的助手
+  mOne tui [-- 程序 参数...]        打开工作区面板，可附加测试命令
+  mOne tui --demo                   打开包邮规则的交互演示
+  mOne demo [--choose]             在临时项目体验，可自己选 A 或 B
+  mOne new A                       从文件夹或干净的 Git 项目创建副本 A
+  mOne run A -- 程序 [参数...]     在 A 里运行可信程序
+  mOne fork A B                    把 A 当前的文件改动带到副本 B
+  mOne list [--json]               列出副本、路径和起点
+  mOne path A                      输出 A 的绝对路径
+  mOne compare [--json] A B [C ...] [-- 程序 参数...]
                                    比较改动量，可附加同一条测试命令
-  fon diff A [B]                   看起点到 A，或者 A 到 B 的差异
-  fon apply A [--check]            写回原项目，加 --check 只检查
-  fon discard A                    移入 .fon/archive，保留文件
+  mOne diff A [B]                  看起点到 A，或者 A 到 B 的差异
+  mOne apply A [--check]           写回原项目，加 --check 只检查
+  mOne discard A                   移入 .fon/archive，保留文件
 
 在子命令前加 --sandbox 即可使用离线、非交互式沙箱。
-  fon --sandbox [--timeout 秒数] run A -- 程序 [参数...]
+  mOne --sandbox [--timeout 秒数] run A -- 程序 [参数...]
 沙箱每条命令默认限时 300 秒。FON_TIMEOUT_SECS 可设为 1 到 86400。
 --timeout 也会开启沙箱。超时后放弃改动，返回 124。
 也适用于 agent、compare、home 和 tui。设置 FON_SANDBOX=1 同样可以开启。
@@ -143,8 +143,8 @@ fn list(root: &Path, json: bool) -> Result<()> {
             println!(
                 "{}",
                 tr(
-                    "No workspaces. Try 'fon new A'.",
-                    "还没有副本。用 fon new A 创建。"
+                    "No workspaces. Try 'mOne new A'.",
+                    "还没有副本。用 mOne new A 创建。"
                 )
             );
         }
@@ -181,7 +181,7 @@ fn run() -> Result<u8> {
             tui::home(&root, Some(folder), tui::Access::studio(policy)?)?
         }
         [] | ["--help" | "-h" | "help"] | [_, "--help"] => help(),
-        ["--version" | "-V"] => println!("fon {}", env!("CARGO_PKG_VERSION")),
+        ["--version" | "-V"] => println!("mOne {}", env!("CARGO_PKG_VERSION")),
         ["lang"] => println!("{}", settings::current_language().code),
         ["lang", code] => {
             settings::set_language(code)?;
@@ -201,8 +201,8 @@ fn run() -> Result<u8> {
                 println!(
                     "{}",
                     tr(
-                        "No saves yet. Try 'fon save A start'.",
-                        "还没有存档。可以用 fon save A 起点。"
+                        "No saves yet. Try 'mOne save A start'.",
+                        "还没有存档。可以用 mOne save A 起点。"
                     )
                 );
             }
@@ -227,8 +227,8 @@ fn run() -> Result<u8> {
         ["send" | "share" | "context", ..] => relay::cli(&root, args)?,
         ["agent", name, tool] | ["agent", name, tool, "--", ..] => {
             let path = agent::resolve(tool).ok_or(tr(
-                "Cannot find that CLI. Try 'fon agents'.",
-                "未找到该工具。请用 fon agents 检查。",
+                "Cannot find that CLI. Try 'mOne agents'.",
+                "未找到该工具。请用 mOne agents 检查。",
             ))?;
             let (saved, task, cmd) =
                 agent::prepare(&root, name, &path, args.get(4..).unwrap_or_default())?;
@@ -312,8 +312,8 @@ fn run() -> Result<u8> {
         }
         _ => {
             return Err(tr(
-                "Invalid arguments. Run 'fon --help'.",
-                "命令格式不对，请运行 fon --help。",
+                "Invalid arguments. Run 'mOne --help'.",
+                "命令格式不对，请运行 mOne --help。",
             )
             .into());
         }
@@ -325,7 +325,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(code) => ExitCode::from(code),
         Err(err) => {
-            eprintln!("Fon · {err}");
+            eprintln!("mOne · {err}");
             ExitCode::FAILURE
         }
     }

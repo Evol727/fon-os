@@ -1,8 +1,8 @@
 use super::smart::Finding;
-use super::{Agent, Desk, Page, Target, tr};
+use super::{Agent, Desk, Page, Target, input, tr};
 use crate::tui::view::{
-    ACTIVE, BG, BLUE, DIM, GOLD, INK, MINT, PANEL, at, changes, clip, diff_lines, fill,
-    language_hint, safe, tail,
+    ACTIVE, BG, BLUE, DIM, GOLD, INK, MINT, PANEL, SURFACE, at, changes, clip, diff_lines, fill,
+    safe, studio_header, tail,
 };
 use crossterm::event::KeyCode::{self, *};
 use ratatui::{
@@ -10,7 +10,7 @@ use ratatui::{
     layout::{Margin, Rect},
     style::Stylize,
     text::Line,
-    widgets::{Block, BorderType, Paragraph, Wrap},
+    widgets::{Paragraph, Wrap},
 };
 
 fn row(area: Rect, y: u16) -> Rect {
@@ -41,6 +41,15 @@ fn paragraph(s: &str) -> Paragraph<'static> {
     Paragraph::new(s.lines().map(|s| Line::from(safe(s))).collect::<Vec<_>>())
         .wrap(Wrap { trim: false })
         .fg(INK)
+}
+
+fn heading(label: &'static str, width: u16) -> Line<'static> {
+    let len = Line::from(label).width() + 2;
+    Line::from(vec![
+        label.fg(BLUE).bold(),
+        "  ".into(),
+        "─".repeat((width as usize).saturating_sub(len)).fg(SURFACE),
+    ])
 }
 
 impl Desk<'_> {
@@ -122,30 +131,21 @@ impl Desk<'_> {
             }
             return;
         }
-        let banner = Rect::new(0, 0, w, 3);
-        fill(f, banner, PANEL);
-        let name = safe(&self.root.file_name().unwrap_or_default().to_string_lossy());
-        let top = banner.inner(Margin::new(2, 0));
-        let lang = language_hint();
-        let len = lang.width() as u16;
         let label = if self.agent == Agent::Demo {
-            tr("Demo project", "临时演示项目").into()
+            tr("Demo project", "临时演示项目").to_string()
         } else {
-            name
+            self.project_label.clone()
         };
-        at(
+        studio_header(
             f,
-            top,
-            1,
-            Line::from(vec![
-                " FON OS ".bg(MINT).fg(BG).bold(),
-                "   /   ".fg(DIM),
-                clip(&label, (top.width - len - 18) as usize).fg(INK).bold(),
-            ]),
+            &mut self.controls,
+            if label == env!("CARGO_PKG_NAME") {
+                tr("Studio", "工作台")
+            } else {
+                &label
+            },
+            self.access.can_request_network,
         );
-        at(f, top, 1, lang);
-        self.controls
-            .add(Rect::new(top.right() - len, 1, len, 1), Target::Key(F(2)));
         let (left, center, right) = columns(Rect::new(0, 3, w, h - 6));
         if let Some(area) = left {
             self.rail(f, area, &label);
@@ -153,9 +153,29 @@ impl Desk<'_> {
         if let Some(area) = right {
             self.details(f, area);
         }
-        let pad = if center.height >= 20 { 2 } else { 0 };
-        let main = center.inner(Margin::new((center.width / 32).clamp(2, 5), pad));
-        at(f, main, 0, Line::from(self.title()).fg(MINT).bold());
+        let pad = if center.height >= 16 { 1 } else { 0 };
+        let mut main = center.inner(Margin::new((center.width / 28).clamp(2, 5), pad));
+        // Keep long passages readable on wide displays. Code and logs use all columns.
+        if !matches!(self.page, Page::Diff | Page::Log) && main.width > 100 {
+            main.x += (main.width - 100) / 2;
+            main.width = 100;
+        }
+        if self.page == Page::Write && main.height > 16 {
+            let gap = ((main.height - 16) / 3).min(6);
+            main.y += gap;
+            main.height -= gap;
+        }
+        at(f, main, 0, Line::from(self.title()).fg(INK).bold());
+        if self.page != Page::Consent {
+            let copy = format!(" {} {} ", tr("Copy", "副本"), safe(&self.name));
+            let room = (main.width as usize).saturating_sub(Line::from(self.title()).width() + 2);
+            at(
+                f,
+                main,
+                0,
+                Line::from(clip(&copy, room).fg(MINT).bg(ACTIVE)).right_aligned(),
+            );
+        }
         let inner = Rect::new(main.x, main.y + 2, main.width, main.height - 2);
         match self.page {
             Page::Write => self.compose(f, inner),
@@ -259,7 +279,10 @@ impl Desk<'_> {
                 f,
                 line,
                 0,
-                Line::from(format!("  {}  {v}", i + 1)).fg(if step == i { MINT } else { DIM }),
+                Line::from(vec![
+                    format!(" {:02}  ", i + 1).fg(if step == i { MINT } else { DIM }),
+                    v.fg(if step == i { INK } else { DIM }),
+                ]),
             );
         }
         if matches!(self.page, Page::Write | Page::Results | Page::Applied) {
@@ -340,85 +363,84 @@ impl Desk<'_> {
 
     fn compose(&mut self, f: &mut Frame, r: Rect) {
         let codex = self.agent.online();
-        let first = row(r, 0);
-        at(
-            f,
-            first,
-            0,
-            Line::from(vec![
-                tr(" Agent  ", " 助手  ").fg(BLUE),
-                format!(
-                    " {} {} ",
-                    self.agent.title(),
-                    if self.agent == Agent::Demo { "" } else { "▾" }
-                )
+        let agent = Line::from(vec![
+            format!(" {} ", self.agent.title())
                 .fg(INK)
                 .bg(ACTIVE)
                 .bold(),
-            ]),
-        );
+            if self.agent == Agent::Demo {
+                "".into()
+            } else {
+                "▾ ".fg(MINT).bg(ACTIVE)
+            },
+        ]);
+        let width = agent.width() as u16;
+        let first = Rect::new(r.x, r.y, width, 1);
+        at(f, first, 0, agent);
         if self.agent != Agent::Demo {
             self.controls.add(first, Target::Key(F(7)));
         }
+        let mut inset = 2;
         if codex {
-            let chat = row(r, 1);
-            at(
-                f,
-                chat,
-                0,
-                Line::from(format!(
-                    " {} ▾",
-                    clip(&safe(&self.context()), r.width as usize - 4)
-                ))
-                .fg(BLUE),
-            );
+            let text = format!(" {} ▾ ", safe(&self.context()));
+            let width = Line::from(text.as_str()).width() as u16;
+            let chat = if first.right() + 2 + width <= r.right() {
+                Rect::new(first.right() + 2, r.y, width, 1)
+            } else {
+                inset = 3;
+                Rect::new(r.x, r.y + 1, width, 1)
+            };
+            at(f, chat, 0, Line::from(text).fg(BLUE).bg(PANEL));
             self.controls.add(chat, Target::Key(F(6)));
         }
-        let inset = if r.height > 14 { 4 } else { 2 };
-        let field = Rect::new(r.x, r.y + inset, r.width, r.height - inset - 1);
-        let border = Block::bordered()
-            .border_type(BorderType::Rounded)
-            .fg(if codex { MINT } else { DIM });
-        f.render_widget(border, field);
-        let inside = field.inner(Margin::new(2, 1));
-        if codex && !self.prompt.is_empty() {
-            let (before, after) = self.prompt.split_at(self.cursor);
-            let content = format!("{before}▏{after}");
-            let text = paragraph(&content);
-            let y = paragraph(&format!("{before}▏"))
-                .line_count(inside.width)
-                .saturating_sub(inside.height as usize);
-            f.render_widget(text.scroll((y as u16, 0)), inside);
+        let placeholder = match self.agent {
+            Agent::Demo if !self.patch.is_empty() => tr(
+                "Add a test for an empty order without losing the earlier fix.",
+                "保留上轮修改，再补一个零元订单不包邮的测试。",
+            ),
+            Agent::Demo => tr(
+                "Offer free shipping for orders of 50 or more. Include exactly 50.",
+                "请把包邮门槛从 60 元改为满 50 元，刚好 50 元也包邮。",
+            ),
+            Agent::Inspect if self.access.can_request_network && self.choices.len() == 1 => tr(
+                "Install Codex and sign in with ChatGPT, then reopen the project. Enter runs local checks.",
+                "安装 Codex 并用 ChatGPT 登录后重开项目。现在可按回车做本地检查。",
+            ),
+            Agent::Inspect => tr(
+                "Check the current copy offline. No AI changes will be made.",
+                "离线检查当前副本，不调用 AI，也不会修改项目。",
+            ),
+            Agent::ChatGpt(_) | Agent::Isolated(_) => tr(
+                "Describe a change, e.g. add a dark mode and check that it works…",
+                "输入需求，例如「给首页加一个深色模式，并检查效果」…",
+            ),
+        };
+        let available = r.height - inset - 1;
+        let lines = if codex {
+            Paragraph::new(format!("{}▏", self.prompt))
+                .wrap(Wrap { trim: false })
+                .line_count(r.width - 6)
         } else {
-            let placeholder = match self.agent {
-                Agent::Demo if !self.patch.is_empty() => tr(
-                    "Add a test for an empty order without losing the earlier fix.",
-                    "保留上轮修改，再补一个零元订单不包邮的测试。",
-                ),
-                Agent::Demo => tr(
-                    "Offer free shipping for orders of 50 or more. Include exactly 50.",
-                    "请把包邮门槛从 60 元改成满 50 元，刚好 50 元也要包邮。",
-                ),
-                Agent::Inspect if self.access.can_request_network && self.choices.len() == 1 => tr(
-                    "Install Codex and sign in with ChatGPT, then reopen the project. Enter runs local checks.",
-                    "安装 Codex 并用 ChatGPT 登录后重开项目。现在可按回车做本地检查。",
-                ),
-                Agent::Inspect => tr(
-                    "Check the current copy offline. No AI changes will be made.",
-                    "离线检查当前副本，不调用 AI，也不会修改项目。",
-                ),
-                Agent::ChatGpt(_) | Agent::Isolated(_) => tr(
-                    "Describe a change, e.g. add a dark mode and check that it works…",
-                    "输入需求，例如「给首页加一个深色模式，并检查效果」…",
-                ),
-            };
-            f.render_widget(paragraph(placeholder).fg(DIM), inside);
+            paragraph(placeholder).line_count(r.width - 4)
+        };
+        let height = ((lines + 3) as u16).max(7).min(available);
+        let field = Rect::new(r.x, r.y + inset, r.width, height);
+        let mut inside = input::field(f, field, codex);
+        if height >= 7 {
+            inside.y += 1;
+            inside.height -= 1;
         }
+        if codex {
+            input::editor(f, inside, &self.prompt, self.cursor, placeholder);
+        } else {
+            f.render_widget(paragraph(placeholder).fg(INK), inside);
+        }
+        let note = (field.bottom() - r.y + 1).min(r.height - 1);
         if !self.patch.is_empty() {
             at(
                 f,
                 r,
-                r.height - 1,
+                note,
                 Line::from(format!(
                     "{}  {}",
                     tr("Already in copy", "副本已有改动"),
@@ -430,7 +452,7 @@ impl Desk<'_> {
             at(
                 f,
                 r,
-                r.height - 1,
+                note,
                 Line::from(tr(
                     "Local snapshot · Existing edits included · No commit",
                     "已用当前文件创建本地快照 · 不改动原项目的提交",
@@ -554,8 +576,8 @@ impl Desk<'_> {
                     Agent::ChatGpt(path) => (
                         path,
                         tr(
-                            "ChatGPT · Outside Fon sandbox. Codex manages access to local files.",
-                            "ChatGPT 登录 · 在 Fon 沙箱外运行，Codex 管理本机文件访问。",
+                            "ChatGPT · Outside mOne sandbox. Codex manages access to local files.",
+                            "ChatGPT 登录 · 在 mOne 沙箱外运行，Codex 管理本机文件访问。",
                         ),
                         tr(
                             "Code and command output may go to OpenAI. Uses your ChatGPT allowance.",
@@ -565,8 +587,8 @@ impl Desk<'_> {
                     Agent::Isolated(path) => (
                         path,
                         tr(
-                            "Fon sandbox · Code and output may go to OpenAI. API costs apply.",
-                            "Fon 隔离运行 · 代码和命令输出可能发给 OpenAI，API 单独计费。",
+                            "mOne sandbox · Code and output may go to OpenAI. API costs apply.",
+                            "mOne 隔离运行 · 代码和命令输出可能发给 OpenAI，API 单独计费。",
                         ),
                         if crate::connector::available() {
                             tr(
@@ -582,10 +604,16 @@ impl Desk<'_> {
                     ),
                     _ => return,
                 };
+                let spaced = r.height >= 13;
                 let mut v = vec![
-                    Line::from(scope).fg(GOLD),
-                    Line::from(account).fg(BLUE),
-                    Line::from(format!("Codex  {}", safe(&path.to_string_lossy()))),
+                    Line::from(vec![
+                        tr("Project  ", "项目   ").fg(DIM),
+                        safe(&self.root.to_string_lossy()).fg(INK).bold(),
+                    ]),
+                    Line::from(vec![
+                        "Codex  ".fg(DIM),
+                        safe(&path.to_string_lossy()).fg(INK),
+                    ]),
                     Line::from(format!(
                         "{} {}  ·  {}  ·  {}",
                         tr("Copy", "副本"),
@@ -593,8 +621,14 @@ impl Desk<'_> {
                         safe(&self.context()),
                         tr("Save before work", "先存档再执行")
                     ))
-                    .fg(BLUE),
+                    .fg(MINT),
                 ];
+                if spaced {
+                    v.push(Line::default());
+                }
+                v.push(heading(tr("Access and cost", "访问权限与用量"), r.width));
+                v.push(Line::from(scope).fg(GOLD));
+                v.push(Line::from(account).fg(INK));
                 if matches!(self.agent, Agent::Isolated(_)) {
                     v.push(
                         Line::from(format!(
@@ -607,7 +641,14 @@ impl Desk<'_> {
                         .fg(DIM),
                     );
                 }
-                v.extend(self.request_text().lines().map(|s| Line::from(safe(s))));
+                if spaced {
+                    v.push(Line::default());
+                }
+                v.push(heading(tr("Request to send", "本轮发送内容"), r.width));
+                v.extend(self.request_text().lines().enumerate().map(|(i, s)| {
+                    let line = Line::from(safe(s));
+                    if i == 0 { line.fg(DIM) } else { line.fg(INK) }
+                }));
                 v
             }
             Page::Apply => {
@@ -636,7 +677,11 @@ impl Desk<'_> {
                 if let Some(o) = &self.outcome {
                     v.push(Line::from(&*o.check).fg(DIM))
                 }
-                v.extend(self.files().map(Line::from));
+                if !self.patch.is_empty() {
+                    v.push(Line::default());
+                    v.push(heading(tr("Files to apply", "将写回的文件"), r.width));
+                    v.extend(self.files().map(Line::from));
+                }
                 v
             }
             Page::Discard => vec![
@@ -693,8 +738,11 @@ impl Desk<'_> {
                         .fg(DIM),
                     );
                 }
-                v.push(Line::from(""));
-                v.extend(self.files().take(20).map(|s| Line::from(s).fg(DIM)));
+                if !self.patch.is_empty() {
+                    v.push(Line::default());
+                    v.push(heading(tr("Changed files", "改动文件"), r.width));
+                    v.extend(self.files().take(20).map(|s| Line::from(s).fg(INK)));
+                }
                 v
             }
         };
@@ -733,9 +781,6 @@ impl Desk<'_> {
                     secondary.push((F(10), tr("F10 Diagnose", "F10 智能沙箱")));
                 }
                 secondary.push((F(1), tr("F1 Advanced", "F1 高级工具")));
-                if self.access.can_request_network {
-                    secondary.push((F(3), tr("F3 Offline", "F3 仅离线")))
-                }
                 secondary.push((Esc, tr("Esc Home", "Esc 首页")));
             }
             Page::Agents | Page::Chats => primary.extend([
@@ -801,7 +846,7 @@ impl Desk<'_> {
             _ => primary.push((Esc, tr("Esc Results", "Esc 返回成果"))),
         }
         let b = bar.inner(Margin::new(1, 0));
-        self.controls.buttons(f, row(b, 0), &primary);
+        self.controls.actions(f, row(b, 0), &primary);
         self.controls.buttons(f, row(b, 1), &secondary);
     }
 }

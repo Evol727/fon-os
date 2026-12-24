@@ -87,8 +87,8 @@ fn curl() -> Result<Command> {
 
 fn key_error() -> &'static str {
     tr(
-        "Check FON_OPENAI_API_KEY and restart Fon.",
-        "请检查 FON_OPENAI_API_KEY，设置后重新启动 Fon。",
+        "Check FON_OPENAI_API_KEY and restart mOne.",
+        "请检查 FON_OPENAI_API_KEY，设置后重新启动 mOne。",
     )
 }
 

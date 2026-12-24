@@ -7,7 +7,7 @@ use std::{
 
 pub(crate) fn create_temp_project(name: &str) -> Result<PathBuf> {
     let id = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    let base = std::env::temp_dir().join(format!("fon-{name}-{id}"));
+    let base = std::env::temp_dir().join(format!("mOne-{name}-{id}"));
     Ok(reserve_dir(&base)?)
 }
 
@@ -30,7 +30,7 @@ fn reserve_dir(base: &Path) -> io::Result<PathBuf> {
 #[test]
 fn simultaneous_demos_keep_separate_projects() {
     let parent = create_temp_project("test").unwrap();
-    let base = parent.join("fon-shipping-123");
+    let base = parent.join("mOne-shipping-123");
     let first = reserve_dir(&base).unwrap();
     let second = reserve_dir(&base).unwrap();
     assert_ne!(first, second);
@@ -42,7 +42,7 @@ fn simultaneous_demos_keep_separate_projects() {
 pub fn show(interactive: bool, policy: crate::sandbox::Policy) -> Result<()> {
     let root = create_temp_project("demo")?;
     println!(
-        "Fon  /  {}\n{}\n",
+        "mOne  /  {}\n{}\n",
         tr("Two attempts, one patch", "两种方案，选一份改动"),
         root.display()
     );
@@ -55,7 +55,7 @@ pub fn show(interactive: bool, policy: crate::sandbox::Policy) -> Result<()> {
         git::output(git::command(&root).args(["add", "app.ini"]))?;
         git::output(git::command(&root).args([
             "-c",
-            "user.name=Fon Demo",
+            "user.name=mOne Demo",
             "-c",
             "user.email=demo@example.invalid",
             "commit",
@@ -68,13 +68,13 @@ pub fn show(interactive: bool, policy: crate::sandbox::Policy) -> Result<()> {
     println!(
         "{}",
         tr(
-            "Goal: rename the app to Fon and turn debug mode off.\nPreset edits in a temporary project. No AI connection.",
-            "任务：把应用改名为 Fon，同时关闭调试模式。\n这是临时项目中的预设改动，无需 AI 账号。"
+            "Goal: rename the app to mOne and turn debug mode off.\nPreset edits in a temporary project. No AI connection.",
+            "任务：把应用改名为 mOne，同时关闭调试模式。\n这是临时项目中的预设改动，无需 AI 账号。"
         )
     );
     let a = Task::create(&root, "A", None)?;
     let edit = a.work().join("app.ini");
-    fs::write(&edit, "name=Fon\ndebug=true\n")?;
+    fs::write(&edit, "name=mOne\ndebug=true\n")?;
     let b = Task::create(&root, "B", Some(&a))?;
     let fork = b.work().join("app.ini");
     let read = |path: &std::path::Path| -> Result<String> {
@@ -88,8 +88,8 @@ pub fn show(interactive: bool, policy: crate::sandbox::Policy) -> Result<()> {
     println!(
         "{}",
         tr(
-            "\n   Base    name=demo    debug=true\n   A       name=Fon     debug=true\n   B       name=Fon     debug=false\n",
-            "\n   原版    应用名 demo    调试开启\n   A       应用名 Fon     调试开启\n   B       应用名 Fon     调试关闭\n"
+            "\n   Base    name=demo    debug=true\n   A       name=mOne     debug=true\n   B       name=mOne     debug=false\n",
+            "\n   原版    应用名 demo    调试开启\n   A       应用名 mOne     调试开启\n   B       应用名 mOne     调试关闭\n"
         )
     );
     println!(
@@ -130,7 +130,7 @@ pub fn show(interactive: bool, policy: crate::sandbox::Policy) -> Result<()> {
         )
         .into());
     }
-    if read(&file)? != original || read(&edit)? != "name=Fon\ndebug=true\n" {
+    if read(&file)? != original || read(&edit)? != "name=mOne\ndebug=true\n" {
         return Err(tr(
             "Workspace verification failed.",
             "副本校验失败，原始文件或方案 A 发生变化。",

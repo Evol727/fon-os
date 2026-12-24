@@ -10,8 +10,8 @@ $root = Split-Path -Parent $PSScriptRoot
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
 $version = (Select-String -LiteralPath (Join-Path $root 'Cargo.toml') -Pattern '^version = "([^"]+)"$').Matches[0].Groups[1].Value
-$windows = Join-Path $root 'target/release/fon.exe'
-$linux = Join-Path $root 'target/x86_64-unknown-linux-musl/release/fon'
+$windows = Join-Path $root 'target/release/mOne.exe'
+$linux = Join-Path $root 'target/x86_64-unknown-linux-musl/release/mOne'
 if ($CodexArchive) {
     if (!$Preview) { throw 'The optional Codex bundle is for local previews only.' }
     # Only extract the pinned official npm package. Do not execute package scripts.
@@ -33,17 +33,17 @@ if ($Preview) {
     & (Join-Path $root 'dev.cmd') build --release --locked
     if ($LASTEXITCODE -ne 0) { throw 'Preview build failed.' }
 }
-if ((& $windows --version) -ne "fon $version") { throw 'Rebuild the Windows executable.' }
+if ((& $windows --version) -ne "mOne $version") { throw 'Rebuild the Windows executable.' }
 if (!$Preview -and !(Test-Path -LiteralPath $linux)) { throw 'Build the Linux executable first.' }
 
 $docs = @('LICENSE','README.md','README.zh-CN.md','CHANGELOG.md')
-$zipPath = Join-Path $dist "fon-v$version-windows-x86_64.zip"
-$tarPath = Join-Path $dist "fon-v$version-linux-x86_64.tar.gz"
+$zipPath = Join-Path $dist "mOne-v$version-windows-x86_64.zip"
+$tarPath = Join-Path $dist "mOne-v$version-linux-x86_64.tar.gz"
 
 # Use a fresh staging directory so local files can never be swept into a release.
 $id = [Guid]::NewGuid().ToString('N')
 $stage = if ($Preview) {
-    Join-Path $dist "Fon-OS-v$version-local-$($id.Substring(0,8))"
+    Join-Path $dist "mOne-v$version-local-$($id.Substring(0,8))"
 } else {
     Join-Path $dist $id
 }
@@ -59,13 +59,15 @@ if (!$Preview) {
 }
 Copy-Item -LiteralPath $windows -Destination $stage
 Copy-Item -LiteralPath (Join-Path $root 'docs') -Destination $stage -Recurse
-$exe = Join-Path $stage 'fon.exe'
+$exe = Join-Path $stage 'mOne.exe'
 if ((Get-FileHash -LiteralPath $windows).Hash -ne (Get-FileHash -LiteralPath $exe).Hash) {
     throw 'The staged program differs from the build.'
 }
+& (Join-Path $PSScriptRoot 'set-icon.ps1') -Executable $exe
+if ((& $exe --version) -cne "mOne $version") { throw 'Invalid packaged program.' }
 $help = & $exe --help
 foreach ($command in 'studio','share','context') {
-    if (!($help -match "^\s*fon $command\s")) { throw "Missing command in staged build: $command" }
+    if (!($help -match "^\s*mOne $command\s")) { throw "Missing command in staged build: $command" }
 }
 if ($Preview) {
     if ($CodexArchive) {
@@ -75,7 +77,7 @@ if ($Preview) {
         $vendor = 'package/vendor/x86_64-unknown-linux-musl'
         & tar.exe -xf $archive -C $kit --strip-components 4 "$vendor/bin/codex" "$vendor/codex-resources/bwrap" "$vendor/codex-path/rg"
         if ($LASTEXITCODE -ne 0) { throw 'Failed to extract Codex tools.' }
-        foreach ($tool in @('codex','bwrap','rg','fon')) {
+        foreach ($tool in @('codex','bwrap','rg','mOne')) {
             if (!(Test-Path -LiteralPath (Join-Path $kit $tool) -PathType Leaf)) { throw "Missing $tool" }
         }
         & tar.exe -xf $archive -C $kit --strip-components 1 package/package.json package/README.md
@@ -92,10 +94,10 @@ $gzip = [IO.Compression.GZipStream]::new($stream,[IO.Compression.CompressionLeve
 $writer = [System.Formats.Tar.TarWriter]::new($gzip,[System.Formats.Tar.TarEntryFormat]::Ustar,$true)
 try {
     $guides = @(Get-ChildItem -LiteralPath (Join-Path $stage 'docs') -File | Where-Object { $_.Extension -in '.md','.png' } | ForEach-Object { "docs/$($_.Name)" })
-    foreach ($name in $docs + @('fon') + $guides) {
-        $src = if ($name -eq 'fon') { $linux } else { Join-Path $stage $name }
+    foreach ($name in $docs + @('mOne') + $guides) {
+        $src = if ($name -eq 'mOne') { $linux } else { Join-Path $stage $name }
         $entry = [System.Formats.Tar.UstarTarEntry]::new([System.Formats.Tar.TarEntryType]::RegularFile,$name)
-        $entry.Mode = if ($name -eq 'fon') { 493 } else { 420 }
+        $entry.Mode = if ($name -eq 'mOne') { 493 } else { 420 }
         $entry.DataStream = [IO.File]::OpenRead($src)
         try { $writer.WriteEntry($entry) } finally { $entry.DataStream.Dispose() }
     }

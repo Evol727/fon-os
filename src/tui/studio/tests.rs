@@ -16,6 +16,85 @@ fn studio() -> Access {
 }
 
 #[test]
+fn consent_sections_and_actions_stay_in_sync_after_resize() {
+    let root = crate::demo::create_temp_project("consent-layout").unwrap();
+    let mut history = Projects::default();
+    let mut d = Desk::new(&root, studio(), &history, false).unwrap();
+    d.agent = Agent::ChatGpt(PathBuf::from("test-cli.exe"));
+    d.receive_task("新需求，保留原来的按键", &mut history)
+        .unwrap();
+    let screen = render(&mut d, 128, 36);
+    assert!(screen.contains(tr("Access and cost", "访问权限与用量")));
+    assert!(screen.contains(tr("Request to send", "本轮发送内容")));
+    assert!(d.confirmed_visible);
+    let small = render(&mut d, 60, 16);
+    assert!(!d.confirmed_visible && small.contains("PgDn"));
+    assert!(!small.contains(tr("Y Allow once", "Y 仅允许本次")));
+    d.key(Char('y'), &mut history).unwrap();
+    assert_eq!(d.page, Page::Consent);
+    d.key(End, &mut history).unwrap();
+    let end = render(&mut d, 60, 16);
+    assert!(end.contains("新需求") && end.contains(tr("Y Allow once", "Y 仅允许本次")));
+    assert!(d.job.is_none());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn home_task_goes_to_consent_with_the_project_and_never_starts_by_itself() {
+    let root = crate::demo::create_temp_project("routed").unwrap();
+    let mut history = Projects::default();
+    let task = "帮我在mOne加个按钮";
+    let mut d = Desk::new(&root, studio(), &history, false).unwrap();
+    d.agent = Agent::ChatGpt(PathBuf::from("example.exe"));
+    d.receive_task(task, &mut history).unwrap();
+    assert_eq!(d.page, Page::Consent);
+    assert_eq!(d.cursor, task.len());
+    assert!(!d.confirmed_visible);
+    let screen = render(&mut d, 160, 32);
+    assert!(
+        screen.contains(task) && screen.contains(&*root.file_name().unwrap().to_string_lossy())
+    );
+    d.key(Esc, &mut history).unwrap();
+    assert_eq!(d.page, Page::Write);
+    assert_eq!(d.prompt, task);
+    d.key(F(3), &mut history).unwrap();
+    let mut offline = Desk::new(&root, d.access, &history, false).unwrap();
+    offline.receive_task(task, &mut history).unwrap();
+    assert_eq!(offline.page, Page::Write);
+    assert!(offline.job.is_none() && d.job.is_none());
+    assert!(Save::list(&root).unwrap().is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn home_task_respects_secret_checks_and_preserves_unreviewed_edits() {
+    let dir = crate::demo::create_temp_project("routed-pending").unwrap();
+    let root = dir.join("mOne");
+    fs::create_dir(&root).unwrap();
+    let mut history = Projects::read(Some(dir.join("state")));
+    let mut d = Desk::new(&root, studio(), &history, false).unwrap();
+    d.agent = Agent::ChatGpt(PathBuf::from("example.exe"));
+    d.receive_task("secret sk-example-not-a-real-token", &mut history)
+        .unwrap();
+    assert_eq!(d.page, Page::Write);
+    assert!(!d.notice.is_empty() && d.job.is_none());
+    history.remember(&root, &d.name).unwrap();
+    fs::write(d.current().unwrap().work().join("edit.txt"), "kept").unwrap();
+    let mut next = Desk::new(&root, studio(), &history, false).unwrap();
+    next.agent = d.agent;
+    next.receive_task("保留之前工作，加个按钮", &mut history)
+        .unwrap();
+    assert_eq!(next.page, Page::Results);
+    assert!(!next.patch.is_empty());
+    next.key(Char('C'), &mut history).unwrap();
+    assert_eq!(next.page, Page::Write);
+    assert_eq!(next.prompt, "保留之前工作，加个按钮");
+    assert!(Save::list(&root).unwrap().is_empty());
+    assert!(!root.join("edit.txt").exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn chatgpt_has_its_own_consent_and_does_not_mix_context() {
     let root = crate::demo::create_temp_project("login-choice").unwrap();
     let mut history = Projects::default();

@@ -36,33 +36,35 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $exe = "target/$env:TARGET/release/fon.exe"
-          if ((& $exe --version) -ne "fon $($env:TAG.Substring(1))" -or !$env:TAG.StartsWith('v')) {
+          $exe = './mOne.exe'
+          Copy-Item -LiteralPath "target/$env:TARGET/release/mOne.exe" -Destination $exe
+          ./scripts/set-icon.ps1 -Executable $exe
+          if ((& $exe --version) -cne "mOne $($env:TAG.Substring(1))" -or !$env:TAG.StartsWith('v')) {
             throw 'Tag must match the Cargo version'
           }
           & $exe demo
           if ($LASTEXITCODE -ne 0) { throw 'Demo failed' }
-          # The Windows CLI calls the matching Linux Fon helper under WSL.
+          # The Windows CLI calls the matching Linux mOne helper under WSL.
           # Optional upstream Codex tools are fetched only at the user's request.
           rustup target add x86_64-unknown-linux-musl
           if ($LASTEXITCODE -ne 0) { throw 'Linux target unavailable' }
           cargo build --locked --release --target x86_64-unknown-linux-musl
           if ($LASTEXITCODE -ne 0) { throw 'Linux helper build failed' }
           New-Item -ItemType Directory -Path linux | Out-Null
-          Copy-Item -LiteralPath 'target/x86_64-unknown-linux-musl/release/fon' -Destination linux
-          Compress-Archive -LiteralPath $exe,'linux','setup-codex.cmd','demo.cmd','tui.cmd','relay-demo.cmd','docs','README.md','README.zh-CN.md','CHANGELOG.md','LICENSE' -DestinationPath "fon-$env:TAG-windows-x86_64.zip"
+          Copy-Item -LiteralPath 'target/x86_64-unknown-linux-musl/release/mOne' -Destination linux
+          Compress-Archive -LiteralPath $exe,'linux','setup-codex.cmd','demo.cmd','tui.cmd','relay-demo.cmd','docs','README.md','README.zh-CN.md','CHANGELOG.md','LICENSE' -DestinationPath "mOne-$env:TAG-windows-x86_64.zip"
       - name: Check and package Linux binary
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          cp "target/$TARGET/release/fon" ./fon
-          test "$TAG" = "v$(./fon --version | cut -d' ' -f2)"
-          ./fon demo
-          tar -czf "fon-$TAG-linux-x86_64.tar.gz" fon docs README.md README.zh-CN.md CHANGELOG.md LICENSE
+          cp "target/$TARGET/release/mOne" ./mOne
+          test "$TAG" = "v$(./mOne --version | cut -d' ' -f2)"
+          ./mOne demo
+          tar -czf "mOne-$TAG-linux-x86_64.tar.gz" mOne docs README.md README.zh-CN.md CHANGELOG.md LICENSE
       - uses: actions/upload-artifact@v4
         with:
-          name: fon-${{ matrix.target }}
-          path: fon-${{ env.TAG }}-${{ matrix.package }}
+          name: mOne-${{ matrix.target }}
+          path: mOne-${{ env.TAG }}-${{ matrix.package }}
           if-no-files-found: error
           retention-days: 3
 
@@ -75,7 +77,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: fon-*
+          pattern: mOne-*
           merge-multiple: true
           path: packages
       - name: Attach both archives and their checksums to the published release
@@ -84,7 +86,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          win="fon-$TAG-windows-x86_64.zip"
-          linux="fon-$TAG-linux-x86_64.tar.gz"
+          win="mOne-$TAG-windows-x86_64.zip"
+          linux="mOne-$TAG-linux-x86_64.tar.gz"
           sha256sum "$win" "$linux" > SHA256SUMS
           gh release upload "$TAG" "$win" "$linux" SHA256SUMS --repo "$GITHUB_REPOSITORY"

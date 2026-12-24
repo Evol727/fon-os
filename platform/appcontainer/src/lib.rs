@@ -89,7 +89,7 @@ impl Container {
             if status < 0 {
                 return Err(io::Error::from_raw_os_error(status));
             }
-            let name = wide(format!("Fon.{:032x}", u128::from_le_bytes(random)).as_ref())?;
+            let name = wide(format!("mOne.{:032x}", u128::from_le_bytes(random)).as_ref())?;
             let result = CreateAppContainerProfile(
                 name.as_ptr(),
                 name.as_ptr(),

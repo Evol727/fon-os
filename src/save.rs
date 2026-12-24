@@ -234,8 +234,8 @@ impl Save {
         }
         let mut matching = saves.into_iter().filter(|s| s.name == query);
         let item = matching.next().ok_or(tr(
-            "Save not found. Run 'fon saves'.",
-            "未找到存档，请查看 fon saves。",
+            "Save not found. Run 'mOne saves'.",
+            "未找到存档，请查看 mOne saves。",
         ))?;
         if matching.next().is_some() {
             return Err(tr(

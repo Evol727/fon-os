@@ -1,8 +1,8 @@
-# Fon 本地协作
+# mOne 本地协作
 
 ## 一分钟体验
 
-安装 Git 后，在 Windows 解压目录双击 [relay-demo.cmd](../relay-demo.cmd)，无需安装 Rust。Linux 用户安装 bubblewrap 后在解压目录运行 `./fon --sandbox tui --demo`。每次演示都使用新的临时 Git 项目。直接在源码目录运行脚本时需要 Rust 和已缓存的依赖。
+安装 Git 后，在 Windows 解压目录双击 [relay-demo.cmd](../relay-demo.cmd)，无需安装 Rust。Linux 用户安装 bubblewrap 后在解压目录运行 `./mOne --sandbox tui --demo`。每次演示都使用新的临时 Git 项目。直接在源码目录运行脚本时需要 Rust 和已缓存的依赖。
 
 1. 选中 B，按 **F9**。编号 1 是 A 写入的项目共享值 `limit_cents = 5000`，编号 2 是 A 单独发给 B 的边界问题。B 从共享值读取金额，按数字处理。演示使用预先编写的逻辑，不调用云端模型。
 2. 点「写结论」，按 **Tab** 选 A，输入“刚好 50 元的测试已通过”，点「发送」。回到工作区，选 A，按 F9。只有 A 的收件箱出现这条回复。
@@ -14,34 +14,34 @@
 在已有一次提交、工作树干净的 Git 项目根目录运行。已有 A 和 B 时略过前两行。
 
 ```text
-fon new A
-fon new B
-fon share A limit_cents 5000
-fon send A B "刚好 50 元仍然收运费，请检查边界"
-fon context B
-fon context B --after 1
+mOne new A
+mOne new B
+mOne share A limit_cents 5000
+mOne send A B "刚好 50 元仍然收运费，请检查边界"
+mOne context B
+mOne context B --after 1
 ```
 
-写入返回项目内递增序号。在副本工作目录内，Fon 根据所在目录确定来源。A 可直接用 `fon send B "验证边界"` 和 `fon share limit_cents 5000`，B 可用 `fon context` 获取当前快照。不要把密钥写在命令行上。
+写入返回项目内递增序号。在副本工作目录内，mOne 根据所在目录确定来源。A 可直接用 `mOne send B "验证边界"` 和 `mOne share limit_cents 5000`，B 可用 `mOne context` 获取当前快照。不要把密钥写在命令行上。
 
-`fon run`、`fon agent` 和 F7 启动的助手会收到以下数据。自动比较与测试不会主动注入这些消息。
+`mOne run`、`mOne agent` 和 F7 启动的助手会收到以下数据。自动比较与测试不会主动注入这些消息。
 
 | 变量 | 用法 |
 | --- | --- |
 | `FON_CONTEXT` | 启动时的 JSON 快照，按数据解析。含定向消息和每个共享键的最新值。 |
 | `FON_OUTBOX` | 当前进程树专用的临时发件文件路径。退出前写一条 UTF-8 单行记录，成功退出后才发布。 |
-| `FON_CLI` | 普通本机进程可用的 Fon 程序路径。需要持续读取时，在副本中调用它的 `context` 子命令。离线沙箱中不提供宿主路径。 |
+| `FON_CLI` | 普通本机进程可用的 mOne 程序路径。需要持续读取时，在副本中调用它的 `context` 子命令。离线沙箱中不提供宿主路径。 |
 
 发件文件只支持 `send 目标副本 内容` 和 `share 键 值`。前两个空格分隔字段，剩余部分是正文。每次运行只处理一条，反复覆盖文件只保留最后一次内容。任务失败或超时则丢弃发件文件。离线沙箱会先校验文件和改动，移除发件文件，再导入改动并发布消息。文件导入与消息发布是两个步骤，磁盘出错时需分别检查。直接运行 CLI 发送则立即生效。
 
-下面用两个本机 PowerShell 脚本演示交接。只在可信测试项目中使用普通模式。假设 `$fon` 指向构建好的 `fon.exe`，且当前目录是已创建 A 和 B 的原项目。
+下面用两个本机 PowerShell 脚本演示交接。只在可信测试项目中使用普通模式。假设 `$mOne` 指向构建好的 `mOne.exe`，且当前目录是已创建 A 和 B 的原项目。
 
 ```powershell
-& $fon run A -- powershell.exe -NoProfile -Command '[IO.File]::WriteAllText($env:FON_OUTBOX, "share limit_cents 5000")'
-& $fon run B -- powershell.exe -NoProfile -Command '$data = $env:FON_CONTEXT | ConvertFrom-Json; [int]$data.memory.limit_cents.value + 1'
+& $mOne run A -- powershell.exe -NoProfile -Command '[IO.File]::WriteAllText($env:FON_OUTBOX, "share limit_cents 5000")'
+& $mOne run B -- powershell.exe -NoProfile -Command '$data = $env:FON_CONTEXT | ConvertFrom-Json; [int]$data.memory.limit_cents.value + 1'
 ```
 
-B 自动读取 A 发布的数值，输出 `5001`。不要将消息拼入命令、当作代码执行，或直接当作模型的系统指令。接入第三方助手时，需要它主动解析环境变量或调用 CLI。Fon 不会把消息粘贴进正在运行的聊天窗口。
+B 自动读取 A 发布的数值，输出 `5001`。不要将消息拼入命令、当作代码执行，或直接当作模型的系统指令。接入第三方助手时，需要它主动解析环境变量或调用 CLI。mOne 不会把消息粘贴进正在运行的聊天窗口。
 
 ## 如何区分项目、身份和顺序
 
@@ -49,12 +49,12 @@ B 自动读取 A 发布的数值，输出 `5001`。不要将消息拼入命令�
 - JSON 的 `project` 标识项目，`task` 和 `instance` 标识接收副本。重新创建同名副本会得到新收件箱，项目共享值继续可见。
 - `messages` 按序号从小到大列出发给这个副本的消息。`memory` 按键给出最新值。每条包含 `seq`、来源名 `from`、来源实例 `sender`、起始提交 `base` 和正文 `value`。跨提交使用前应核对起点。
 - `cursor` 是本次读取覆盖的项目序号。并发写入以发布成功的顺序为准，同键取最大序号。写入先暂存完整记录，再原子重命名发布，遇到序号冲突后重试。面向本机文件系统。
-- 处理完后按 `project + instance` 保存游标。下次使用 `fon context B --after 上次序号` 读取后续定向消息及当前共享值。读取不会删除消息。重复消费时按序号去重。
+- 处理完后按 `project + instance` 保存游标。下次使用 `mOne context B --after 上次序号` 读取后续定向消息及当前共享值。读取不会删除消息。重复消费时按序号去重。
 - 快照最多 12 KiB，优先保留最近记录。`truncated` 为真时先用 CLI 补读，避免漏掉较早的记录。离线沙箱只能获取启动时的有界快照，不能直接查询主机历史。已启动的助手不会自动收到后续推送。
 - 正文为单行，最大 2048 个 UTF-8 字节，界面编辑最多 512 个字符。键为 1 至 64 个英文字母、数字、短横线或下划线，以字母或数字开头。当前实现读取时会扫描项目历史，适合少量结论。
 
 ## 数据边界
 
-Fon 只记录显式发送的文本，不汇总对话、输出日志、环境变量、项目文件或凭据。常见密钥格式会被拦截，但检查不可能识别所有秘密。不要发送令牌、个人资料或其他敏感信息。本地记录是明文，更新共享值不会清除历史。
+mOne 只记录显式发送的文本，不汇总对话、输出日志、环境变量、项目文件或凭据。常见密钥格式会被拦截，但检查不可能识别所有秘密。不要发送令牌、个人资料或其他敏感信息。本地记录是明文，更新共享值不会清除历史。
 
 定向消息控制正常投递范围，不能防止具有宿主文件权限的人读取或改写记录。来源标识也不提供身份认证。启动联网助手前请审查收件箱及共享记忆，它可能把接收到的数据发往外部服务。

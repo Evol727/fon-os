@@ -1,10 +1,10 @@
 [package]
-name = "fon"
-version = "0.2.0"
+name = "mOne"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.85"
 description = "Fork a coding workspace, test alternatives and apply the patch you choose"
-repository = "https://github.com/Evol727/fon-os"
+repository = "https://github.com/Evol727/mOne"
 readme = "README.md"
 license = "Apache-2.0"
 publish = false
@@ -22,7 +22,7 @@ httparse = "1"
 getrandom = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-fon-appcontainer = { path = "platform/appcontainer" }
+mone-appcontainer = { path = "platform/appcontainer" }
 
 [profile.release]
 strip = true

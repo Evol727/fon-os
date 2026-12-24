@@ -1,13 +1,14 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
+title mOne
 cd /d "%~dp0" || exit /b 1
 set "sys=%SystemRoot%\System32"
-if not exist "linux\fon" goto incomplete
+if not exist "linux\mOne" goto incomplete
 if exist "linux\codex" if exist "linux\bwrap" if exist "linux\rg" goto ready
 if exist "linux\codex" goto incomplete
 if exist "linux\bwrap" goto incomplete
 if exist "linux\rg" goto incomplete
-echo Fon OS - optional isolated Codex setup for Windows x64
+echo mOne - optional isolated Codex setup for Windows x64
 echo Requires WSL 2 with Ubuntu and a separate FON_OPENAI_API_KEY for model requests.
 echo This downloads Codex 0.179.0, bwrap and rg from the official npm registry.
 echo About 155 MiB will be downloaded. No global install or account changes.
@@ -34,16 +35,16 @@ for %%F in (package.json README.md bwrap rg codex) do (
 rmdir "linux\setup"
 del /q "linux\codex-0.179.0-linux-x64.tgz"
 :ready
-echo Setup complete. Restart Fon OS to use isolated Codex.
+echo Setup complete. Restart mOne to use isolated Codex.
 pause
 exit /b 0
 
 :incomplete
-echo Extract the whole Fon OS Windows archive before running this setup.
+echo Extract the whole mOne Windows archive before running this setup.
 pause
 exit /b 1
 
 :failed
-echo Download, verification or extraction failed. Extract Fon OS to a fresh folder and retry.
+echo Download, verification or extraction failed. Extract mOne to a fresh folder and retry.
 pause
 exit /b 1

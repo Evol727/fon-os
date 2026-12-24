@@ -76,7 +76,7 @@ fn above_limit() { assert!(free_shipping(5001)); }
     git::output(git::command(&root).args(["add", "."]))?;
     git::output(git::command(&root).args([
         "-c",
-        "user.name=Fon Demo",
+        "user.name=mOne Demo",
         "-c",
         "user.email=demo@example.invalid",
         "commit",

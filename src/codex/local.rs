@@ -132,7 +132,7 @@ fn launch<T: Send + 'static>(
         .stderr(Stdio::piped())
         .spawn()?;
     #[cfg(windows)]
-    let group = match fon_appcontainer::ProcessGroup::track(&child) {
+    let group = match mone_appcontainer::ProcessGroup::track(&child) {
         Ok(group) => group,
         Err(e) => {
             let _ = child.kill();

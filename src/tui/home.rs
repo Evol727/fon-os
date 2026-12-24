@@ -1,3 +1,7 @@
+mod ask;
+mod lookup;
+pub(super) use lookup::project_label;
+
 use super::{
     actions::{append, cycle},
     health::Health,
@@ -33,6 +37,7 @@ enum Item {
 const ACTIONS: [Item; 3] = [Item::Browse, Item::Paste, Item::Demo];
 
 enum Page {
+    Ask,
     Start,
     Health,
     Folders {
@@ -72,6 +77,7 @@ fn can_open(path: &Path, guided: bool) -> bool {
 }
 
 struct Home {
+    ask: ask::Ask,
     failed: Option<OpenError>,
     controls: Controls,
     language: Picker,
@@ -114,7 +120,7 @@ impl Home {
         match result {
             Ok(false) => return true,
             Ok(true) => {
-                self.start();
+                self.landing();
                 self.notice.clear();
             }
             Err(e) => {
@@ -147,6 +153,14 @@ impl Home {
     fn start(&mut self) {
         self.index = 0;
         self.page = Page::Start;
+    }
+
+    fn landing(&mut self) {
+        self.start();
+        if self.access.guided {
+            self.ask = ask::Ask::default();
+            self.page = Page::Ask;
+        }
     }
 
     fn browse(&mut self, dir: PathBuf) -> Result<()> {
@@ -259,9 +273,29 @@ impl Home {
             self.notice = self.access.label();
             return Ok(None);
         }
+        if matches!(self.page, Page::Ask) {
+            match key {
+                Esc if self.ask.empty() => return Ok(Some(Choice::Exit)),
+                Esc => self.landing(),
+                Tab => self.start(),
+                F(1) => self.page = Page::Health,
+                Enter if self.ask.empty() && !self.projects.items.is_empty() => {
+                    self.start();
+                    return self.key(Enter);
+                }
+                _ => {
+                    return Ok(self
+                        .ask
+                        .key(key, &self.cwd, &self.projects, &mut self.notice)
+                        .map(Choice::Open));
+                }
+            }
+            return Ok(None);
+        }
         let key = input::shortcut(key);
         if matches!(self.page, Page::Health) {
             match key {
+                F(1) | Esc | Enter if self.access.guided => self.page = Page::Ask,
                 F(1) | Esc | Enter => self.start(),
                 Char('r') => self.health = Health::detect(),
                 Char('q') => return Ok(Some(Choice::Exit)),
@@ -285,6 +319,7 @@ impl Home {
                         let menu = self.menu();
                         let selected = menu[self.index];
                         match (key, selected) {
+                            (Tab | Esc, _) if self.access.guided => self.page = Page::Ask,
                             (Esc, _) => return Ok(Some(Choice::Exit)),
                             (Delete, Item::Project(i)) => {
                                 self.projects.items.remove(i);
@@ -401,7 +436,11 @@ impl Home {
                         }
                         _ => cycle(&mut self.index, items.len() + 1, key),
                     },
-                    Page::Input(_) | Page::Locate { .. } | Page::New { .. } | Page::Health => {
+                    Page::Input(_)
+                    | Page::Locate { .. }
+                    | Page::New { .. }
+                    | Page::Health
+                    | Page::Ask => {
                         unreachable!()
                     }
                 }
@@ -416,67 +455,23 @@ impl Home {
         let wide = w >= 96 && h >= 20;
         let menu = self.menu();
         let pad = if wide { 3 } else { 2 };
-        let top = Rect::new(0, 0, w, 3);
-        fill(f, top, PANEL);
-        let header = top.inner(Margin::new(pad, 0));
-        at(
+        super::view::studio_header(
             f,
-            header,
-            1,
-            Line::from(vec![
-                " FON OS ".bg(MINT).fg(BG).bold(),
-                tr("   Studio", "   工作台").fg(INK).bold(),
-                format!("  v{}", env!("CARGO_PKG_VERSION")).fg(DIM),
-            ]),
+            &mut self.controls,
+            tr("Projects", "我的项目"),
+            self.access.can_request_network,
         );
-        let lang = super::view::language_hint();
-        self.controls.add(
-            Rect::new(
-                header.right() - lang.width() as u16,
-                1,
-                lang.width() as u16,
-                1,
-            ),
-            Target::Key(F(2)),
-        );
-        at(f, header, 1, lang);
-        let side = if wide { (w / 5 * 2).min(64) } else { w };
+        let side = if wide { (w / 5 * 2).min(58) } else { w };
         let panel = Rect::new(0, 3, side, h - 6);
         if wide {
             fill(f, panel, PANEL);
         }
         let col = panel.inner(Margin::new(pad, 0));
-        let lock = if self.access.can_request_network {
-            tr("F3  Offline only", "F3  仅离线")
-        } else {
-            tr("Offline only", "已锁定离线")
-        };
         at(
             f,
             col,
             0,
-            Line::from(lock)
-                .right_aligned()
-                .fg(if self.access.can_request_network {
-                    DIM
-                } else {
-                    GOLD
-                }),
-        );
-        self.controls.add(
-            Rect::new(
-                col.right() - Line::from(lock).width() as u16,
-                3,
-                Line::from(lock).width() as u16,
-                1,
-            ),
-            Target::Key(F(3)),
-        );
-        at(
-            f,
-            col,
-            0,
-            Line::from(tr("Projects", "我的项目")).fg(BLUE).bold(),
+            Line::from(tr("  Open or continue", "  打开或继续")).fg(DIM),
         );
         let gap = if h >= 36 {
             3
@@ -499,7 +494,7 @@ impl Home {
                     } else {
                         ""
                     };
-                    let name = safe(&p.path.file_name().unwrap_or_default().to_string_lossy());
+                    let name = &p.label;
                     (
                         format!("{prefix}{name}"),
                         if p.favorite { "★" } else { "☆" },
@@ -547,7 +542,7 @@ impl Home {
                 Item::Project(n) => {
                     let path = &self.projects.items[n].path;
                     (
-                        safe(&path.file_name().unwrap_or_default().to_string_lossy()),
+                        self.projects.items[n].label.clone(),
                         safe(&path.to_string_lossy()),
                         tr("Continue project", "继续项目"),
                     )
@@ -563,7 +558,7 @@ impl Home {
                 ),
                 Item::Browse => (
                     tr("Open a project", "打开项目").into(),
-                    tr("Select a folder marked Git.", "选择带 Git 标记的文件夹。").into(),
+                    tr("Choose a trusted project folder.", "选择可信的项目文件夹。").into(),
                     tr("Browse", "浏览文件夹"),
                 ),
                 Item::Paste => (
@@ -603,6 +598,17 @@ impl Home {
         let info = Rect::new(pad, h - 3, w - 2 * pad, 1);
         if !self.notice.is_empty() {
             at(f, info, 0, Line::from(safe(&self.notice)).fg(GOLD));
+        } else if !self.ask.empty() {
+            at(
+                f,
+                info,
+                0,
+                Line::from(tr(
+                    "Your draft will open with the project.",
+                    "打开项目时会带上刚才的需求。",
+                ))
+                .fg(MINT),
+            );
         } else if let Item::Project(n) = menu[self.index] {
             let path = safe(&self.projects.items[n].path.to_string_lossy());
             at(
@@ -627,11 +633,12 @@ impl Home {
         at(f, line, 0, self.health.summary());
         self.controls
             .add(Rect::new(line.x, line.y, line.width, 1), Target::Key(F(1)));
-        self.controls.buttons(
+        self.controls.actions(
             f,
             Rect::new(line.x, h - 1, line.width, 1),
             &[
                 (Enter, tr("Enter Open", "回车 打开")),
+                (Tab, tr("Tab Task", "Tab 说需求")),
                 (Char('h'), tr("H Home folder", "H 用户目录")),
                 (Char('q'), tr("Q Quit", "Q 退出")),
             ],
@@ -697,6 +704,17 @@ impl Home {
             );
             return;
         }
+        if matches!(self.page, Page::Ask) {
+            self.ask.draw(
+                f,
+                &mut self.controls,
+                self.projects.items.first(),
+                self.access.can_request_network,
+                &self.health,
+                &self.notice,
+            );
+            return;
+        }
         if self.access.guided && matches!(self.page, Page::Start) {
             self.hub(f, size);
             return;
@@ -713,7 +731,7 @@ impl Home {
             inside,
             1,
             Line::from(vec![
-                " FON OS ".bg(MINT).fg(BG).bold(),
+                " mOne ".bg(MINT).fg(BG).bold(),
                 match self.access.commands {
                     _ if self.access.can_request_network => tr("   /   Studio", "   /   工作台"),
                     Policy::Host => tr("   /   Home", "   /   首页"),
@@ -772,6 +790,7 @@ impl Home {
             }
         };
         let footer: &[(KeyCode, &str)] = match &self.page {
+            Page::Ask => unreachable!(),
             Page::Health => {
                 self.health.draw(f, inside);
                 &[
@@ -975,7 +994,7 @@ impl Home {
                             if p.join(".git").exists() {
                                 "Git"
                             } else if self.access.guided && p.join(".fon/tasks").is_dir() {
-                                "Fon"
+                                "mOne"
                             } else {
                                 "›"
                             },
@@ -1106,7 +1125,7 @@ impl Home {
         let hint = if self.notice.is_empty() {
             match self.page {
                 Page::Folders { project: None, .. } if self.access.guided => tr(
-                    "Choose a folder. Fon keeps local copies in .fon.",
+                    "Choose a folder. mOne keeps local copies in .fon.",
                     "选择项目文件夹。副本和存档会保存在 .fon 里。",
                 ),
                 Page::New { .. } => tr(
@@ -1166,7 +1185,11 @@ impl Home {
                 Some(KeyCode::Char('f'))
             }
             Target::Row(i) => {
-                self.index = i;
+                if matches!(self.page, Page::Ask) {
+                    self.ask.select(i);
+                } else {
+                    self.index = i;
+                }
                 Some(KeyCode::Enter)
             }
             _ => None,
@@ -1194,6 +1217,7 @@ impl Home {
                                     KeyCode::Up
                                         | KeyCode::Down
                                         | KeyCode::Left
+                                        | KeyCode::Right
                                         | KeyCode::Backspace
                                 )) =>
                     {
@@ -1214,6 +1238,16 @@ impl Home {
                         {
                             continue;
                         }
+                        if matches!(self.page, Page::Ask)
+                            && self.failed.is_none()
+                            && !self.language.open()
+                            && k.code == KeyCode::Enter
+                            && k.modifiers.contains(KeyModifiers::SHIFT)
+                        {
+                            self.ask
+                                .paste("\n", &self.cwd, &self.projects, &mut self.notice);
+                            continue;
+                        }
                         match self.key(k.code) {
                             Ok(Some(c)) => return Ok(c),
                             Err(e) => self.notice = e.to_string(),
@@ -1223,6 +1257,11 @@ impl Home {
                     Event::Paste(text)
                         if !small && !self.language.open() && self.failed.is_none() =>
                     {
+                        if matches!(self.page, Page::Ask) {
+                            self.ask
+                                .paste(&text, &self.cwd, &self.projects, &mut self.notice);
+                            continue;
+                        }
                         if !matches!(
                             self.page,
                             Page::Input(_) | Page::Locate { .. } | Page::New { .. }
@@ -1246,6 +1285,7 @@ impl Home {
 
 pub fn home(cwd: &Path, folder: Option<&str>, access: impl Into<super::Access>) -> Result<()> {
     let mut ui = Home {
+        ask: ask::Ask::default(),
         failed: None,
         controls: Controls::default(),
         language: Picker::default(),
@@ -1257,6 +1297,7 @@ pub fn home(cwd: &Path, folder: Option<&str>, access: impl Into<super::Access>) 
         index: 0,
         notice: String::new(),
     };
+    ui.landing();
     let mut next = folder.map(|s| Choice::Open(cwd.join(s)));
     if let Some(Choice::Open(path)) = &next {
         ui.page = Page::Input(path.to_string_lossy().into_owned());
@@ -1280,6 +1321,7 @@ pub fn home(cwd: &Path, folder: Option<&str>, access: impl Into<super::Access>) 
             Choice::Open(p) => Some(p.clone()),
             _ => None,
         };
+        let mut unsent = None;
         let result = match choice {
             Choice::Exit => return Ok(()),
             Choice::Demo if ui.access.guided => super::studio::demo(&mut ui.access),
@@ -1293,7 +1335,22 @@ pub fn home(cwd: &Path, folder: Option<&str>, access: impl Into<super::Access>) 
                     ui.page = Page::Input(path.to_string_lossy().into_owned());
                 }
                 if ui.access.guided {
-                    super::studio::open(&path, &mut ui.projects, &mut ui.access, false)
+                    use super::studio::Return;
+                    let draft = ui.ask.draft(&path);
+                    match super::studio::open(
+                        &path,
+                        &mut ui.projects,
+                        &mut ui.access,
+                        false,
+                        draft,
+                    )? {
+                        Return::Quit => Ok(false),
+                        Return::Home => Ok(true),
+                        Return::Unsent(task) => {
+                            unsent = Some(task);
+                            Ok(true)
+                        }
+                    }
                 } else {
                     project(&path, false, &[], Some(&mut ui.projects), &mut ui.access)
                 }
@@ -1303,9 +1360,12 @@ pub fn home(cwd: &Path, folder: Option<&str>, access: impl Into<super::Access>) 
             if ui.handle_open(path, result) {
                 return Ok(());
             }
+            if let Some(task) = unsent {
+                ui.ask.paste(&task, &ui.cwd, &ui.projects, &mut ui.notice);
+            }
             continue;
         }
-        ui.start();
+        ui.landing();
         match result {
             Ok(false) => return Ok(()),
             Ok(true) => ui.notice.clear(),
@@ -1319,8 +1379,9 @@ mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
 
-    fn picker(cwd: &Path) -> Home {
+    pub(super) fn picker(cwd: &Path) -> Home {
         Home {
+            ask: ask::Ask::default(),
             failed: None,
             controls: Controls::default(),
             language: Picker::default(),
@@ -1391,15 +1452,15 @@ mod tests {
         assert!(ui.key(KeyCode::Enter).is_err());
         ui.key(KeyCode::Esc).unwrap();
         ui.key(KeyCode::Char('N')).unwrap();
-        for c in "我的 Fon QPD".chars() {
+        for c in "我的 mOne QPD".chars() {
             ui.key(KeyCode::Char(c)).unwrap();
         }
         let Some(Choice::Open(project)) = ui.key(KeyCode::Enter).unwrap() else {
             panic!()
         };
-        assert_eq!(project, root.join("我的 Fon QPD"));
+        assert_eq!(project, root.join("我的 mOne QPD"));
         assert!(!project.join(".git").exists());
-        assert!(crate::snapshot::create_folder(&root, "我的 Fon QPD").is_err());
+        assert!(crate::snapshot::create_folder(&root, "我的 mOne QPD").is_err());
         ui.projects = Projects::read(Some(root.join("prefs")));
         ui.projects.remember(&project, "").unwrap();
         ui.start();
@@ -1410,7 +1471,7 @@ mod tests {
         assert!(matches!(ui.key(KeyCode::Enter).unwrap(), Some(Choice::Open(p)) if p==project));
         ui.start();
         ui.key(KeyCode::Char('P')).unwrap();
-        for c in "我的 Fon QPD".chars() {
+        for c in "我的 mOne QPD".chars() {
             ui.key(KeyCode::Char(c)).unwrap();
         }
         assert!(matches!(ui.key(KeyCode::Enter).unwrap(),Some(Choice::Open(p)) if p==project));
@@ -1459,6 +1520,7 @@ mod tests {
     #[test]
     fn studio_home_uses_resized_terminal_and_rebuilds_mouse_targets() {
         let mut ui = Home {
+            ask: ask::Ask::default(),
             failed: None,
             controls: Controls::default(),
             language: Picker::default(),
@@ -1492,6 +1554,7 @@ mod tests {
     #[test]
     fn language_picker_keeps_the_path_and_studio_lock() {
         let mut ui = Home {
+            ask: ask::Ask::default(),
             failed: None,
             controls: Controls::default(),
             language: Picker::default(),
@@ -1507,7 +1570,7 @@ mod tests {
         terminal.draw(|f| ui.draw(f)).unwrap();
         assert!(ui.access.can_request_network);
         let lock = ui.controls.click(Target::Key(KeyCode::F(3)));
-        assert_eq!(lock.row, 3);
+        assert_eq!(lock.row, 1);
         let key = ui.mouse(lock).unwrap();
         ui.key(key).unwrap();
         assert!(!ui.access.can_request_network);
@@ -1555,6 +1618,7 @@ mod tests {
         fs::create_dir_all(project.join(".git")).unwrap();
         let file = Some(root.join("state"));
         let mut ui = Home {
+            ask: ask::Ask::default(),
             failed: None,
             controls: Controls::default(),
             language: Picker::default(),
@@ -1569,7 +1633,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(60, 16)).unwrap();
         terminal.draw(|f| ui.draw(f)).unwrap();
         let screen = format!("{}", terminal.backend());
-        for label in ["FON OS", "F2", "F3", settings::current_language().name] {
+        for label in ["mOne", "F2", "F3", settings::current_language().name] {
             assert!(screen.contains(label), "Missing {label}: {screen}");
         }
         assert!(!screen.contains(tr("Language / 语言", "界面语言")));

@@ -230,9 +230,9 @@ pub fn guest() -> Result<()> {
     // The private entry point is only meaningful in our Linux mount layout.
     if !cfg!(target_os = "linux")
         || std::env::var("FON_SANDBOX").as_deref() != Ok("1")
-        || std::env::current_exe()? != Path::new("/fon")
+        || std::env::current_exe()? != Path::new("/mOne")
         || std::env::current_dir()? != Path::new("/work")
-        || std::env::var("HOME").as_deref() != Ok("/home/fon")
+        || std::env::var("HOME").as_deref() != Ok("/home/mOne")
     {
         return Err(denied().into());
     }
@@ -264,7 +264,7 @@ pub fn guest() -> Result<()> {
         format!(
             r#"
 model = "{}"
-model_provider = "fon"
+model_provider = "mOne"
 cli_auth_credentials_store = "file"
 check_for_update_on_startup = false
 web_search = "disabled"
@@ -272,8 +272,8 @@ approval_policy = "never"
 sandbox_mode = "workspace-write"
 [sandbox_workspace_write]
 network_access = false
-[model_providers.fon]
-name = "Fon"
+[model_providers.mOne]
+name = "mOne"
 base_url = "{url}"
 wire_api = "responses"
 requires_openai_auth = false
@@ -296,8 +296,8 @@ memories = false
     cmd.env("CODEX_HOME", &home);
     cmd.env("CODEX_SQLITE_HOME", &home)
         .env("CODEX_SANDBOX_NETWORK_DISABLED", "1")
-        .env("USER", "fon")
-        .env("USERNAME", "fon")
+        .env("USER", "mOne")
+        .env("USERNAME", "mOne")
         .args(["exec", "--json", "--skip-git-repo-check", "--ephemeral"]);
     let worker = thread::spawn(move || {
         let (progress, _) = mpsc::sync_channel(1);

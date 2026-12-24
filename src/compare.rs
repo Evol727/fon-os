@@ -18,8 +18,8 @@ pub fn compare(root: &Path, args: &[&str], policy: Policy) -> Result<Vec<Option<
     let argv = args.get(split + 1..).unwrap_or_default();
     if names.len() < 2 || (split < args.len() && argv.is_empty()) {
         return Err(tr(
-            "fon compare [--json] A B [C ...] [-- COMMAND ...]",
-            "用法  fon compare [--json] A B [C ...] [-- 命令 ...]",
+            "mOne compare [--json] A B [C ...] [-- COMMAND ...]",
+            "用法  mOne compare [--json] A B [C ...] [-- 命令 ...]",
         )
         .into());
     }

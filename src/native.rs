@@ -93,7 +93,7 @@ fn regular(path: &Path) -> Result<fs::Metadata> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        if m.file_attributes() & 0x400 != 0 || !fon_appcontainer::single_link(path)? {
+        if m.file_attributes() & 0x400 != 0 || !mone_appcontainer::single_link(path)? {
             return Err(invalid().into());
         }
     }

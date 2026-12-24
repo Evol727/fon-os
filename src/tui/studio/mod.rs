@@ -5,7 +5,9 @@ mod screen;
 #[cfg(test)]
 mod tests;
 
-use super::{Access, Controls, Target, actions, language, projects::Projects, session, smart};
+use super::{
+    Access, Controls, Target, actions, input, language, projects::Projects, session, smart,
+};
 use crate::{Result, Task, agent, save::Save, snapshot, tr, workspace};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use std::{
@@ -45,7 +47,7 @@ impl Agent {
     fn title(&self) -> &'static str {
         match self {
             Self::ChatGpt(_) => tr("Codex · ChatGPT login", "Codex · ChatGPT 登录"),
-            Self::Isolated(_) => tr("Codex · Fon sandbox (API)", "Codex · Fon 隔离运行 (API)"),
+            Self::Isolated(_) => tr("Codex · mOne sandbox (API)", "Codex · mOne 隔离运行 (API)"),
             Self::Inspect => tr("Offline checks", "本地检查"),
             Self::Demo => tr("Demo · local script", "演示 · 本地脚本"),
         }
@@ -77,6 +79,7 @@ enum Exit {
 
 struct Desk<'a> {
     root: &'a Path,
+    project_label: String,
     name: String,
     base: String,
     local: bool,
@@ -147,6 +150,7 @@ impl<'a> Desk<'a> {
         }
         let mut desk = Self {
             root,
+            project_label: super::home::project_label(root),
             name,
             base: task.base.clone(),
             local: start.local,
@@ -190,6 +194,33 @@ impl<'a> Desk<'a> {
         Ok(desk)
     }
 
+    fn receive_task(&mut self, draft: &str, history: &mut Projects) -> Result<()> {
+        if draft.trim().is_empty() {
+            return Ok(());
+        }
+        input::insert_text(&mut self.prompt, &mut self.cursor, draft, &mut self.notice);
+        if self.page == Page::Results {
+            if self.can_refine() {
+                self.notice = tr(
+                    "Earlier edits recovered. Press C to review your new task.",
+                    "副本里还有上次的改动。按 C 继续刚才输入的需求。",
+                )
+                .into();
+            }
+        } else if self.agent.online() {
+            // Same secret checks and permission screen as an in-project task.
+            // Never submit Enter to an offline agent (it would start a check).
+            self.key(KeyCode::Enter, history)?;
+        } else {
+            self.notice = tr(
+                "No online agent available. Enter only runs offline checks.",
+                "当前没有可用的在线助手。回车只做本地检查。",
+            )
+            .into();
+        }
+        Ok(())
+    }
+
     fn current(&self) -> Result<Task> {
         let task = Task::open(self.root, &self.name)?;
         if task.base != self.base || task.created()? != self.stamp {
@@ -207,8 +238,8 @@ impl<'a> Desk<'a> {
         let patch = self.current()?.patch(None)?;
         if patch.len() > 512 * 1024 || patch.split(|&b| b == b'\n').take(20001).count() > 20000 {
             return Err(tr(
-                "Large patch. Use fon diff for a full review.",
-                "改动过大，请用 fon diff 查看完整差异。",
+                "Large patch. Use mOne diff for a full review.",
+                "改动过大，请用 mOne diff 查看完整差异。",
             )
             .into());
         }
@@ -228,8 +259,8 @@ impl<'a> Desk<'a> {
             return String::new();
         }
         let scope = tr(
-            "Work only in the current Fon copy. Ignore original paths in history. Leave edits uncommitted for review.",
-            "仅在当前 Fon 副本中工作，忽略历史中的原项目路径。保留修改供审查，不要提交。",
+            "Work only in the current mOne copy. Ignore original paths in history. Leave edits uncommitted for review.",
+            "仅在当前 mOne 副本中工作，忽略历史中的原项目路径。保留修改供审查，不要提交。",
         );
         if self.include_reply && !self.last_reply.is_empty() {
             format!(
@@ -346,21 +377,7 @@ impl<'a> Desk<'a> {
         if self.page != Page::Write || !self.agent.online() {
             return;
         }
-        let room = 8000usize.saturating_sub(self.prompt.chars().count());
-        let clean: String = text
-            .chars()
-            .filter(|c| !c.is_control() || *c == '\n')
-            .collect();
-        if clean.chars().count() > room {
-            self.notice = tr(
-                "Up to 8000 characters. Text not inserted.",
-                "最多 8000 个字符，未插入超长内容。",
-            )
-            .into();
-            return;
-        }
-        self.prompt.insert_str(self.cursor, &clean);
-        self.cursor += clean.len();
+        input::insert_text(&mut self.prompt, &mut self.cursor, text, &mut self.notice);
     }
 
     fn key(&mut self, key: KeyCode, history: &mut Projects) -> Result<Option<Exit>> {
@@ -455,31 +472,9 @@ impl<'a> Desk<'a> {
                     }
                 }
                 Enter => self.start()?,
-                Char(c) => self.insert(&c.to_string()),
-                Backspace | Left if self.cursor > 0 => {
-                    let pos = self.prompt[..self.cursor]
-                        .char_indices()
-                        .next_back()
-                        .unwrap()
-                        .0;
-                    if key == Backspace {
-                        self.prompt.drain(pos..self.cursor);
-                    }
-                    self.cursor = pos;
+                _ if self.agent.online() => {
+                    input::edit_text(&mut self.prompt, &mut self.cursor, key, &mut self.notice);
                 }
-                Delete | Right if self.cursor < self.prompt.len() => {
-                    if key == Delete {
-                        self.prompt.remove(self.cursor);
-                    } else {
-                        self.cursor += self.prompt[self.cursor..]
-                            .chars()
-                            .next()
-                            .unwrap()
-                            .len_utf8()
-                    }
-                }
-                Home => self.cursor = 0,
-                End => self.cursor = self.prompt.len(),
                 _ => (),
             },
             Page::Agents | Page::Chats => {
@@ -689,12 +684,20 @@ impl<'a> Desk<'a> {
 
 pub(super) fn demo(access: &mut Access) -> Result<bool> {
     let root = super::demo::project()?;
-    open(
+    let exit = open(
         &root,
         &mut Projects::read(Some(root.join(".fon/studio"))),
         access,
         true,
-    )
+        "",
+    )?;
+    Ok(!matches!(exit, Return::Quit))
+}
+
+pub(super) enum Return {
+    Quit,
+    Home,
+    Unsent(String),
 }
 
 pub(super) fn open(
@@ -702,8 +705,10 @@ pub(super) fn open(
     history: &mut Projects,
     access: &mut Access,
     demo: bool,
-) -> Result<bool> {
+    draft: &str,
+) -> Result<Return> {
     let mut desk = Desk::new(root, *access, history, demo)?;
+    desk.receive_task(draft, history)?;
     loop {
         if history.remember(root, &desk.name).is_err() {
             desk.notice = tr("Project history could not be saved.", "无法保存项目记录。").into();
@@ -711,8 +716,22 @@ pub(super) fn open(
         let exit = session(|term| desk.interact(term, history))?;
         *access = desk.access;
         match exit {
-            Exit::Quit => return Ok(false),
-            Exit::Home => return Ok(true),
+            Exit::Quit => return Ok(Return::Quit),
+            Exit::Home => {
+                // Let the user correct a match without retyping. Never take an
+                // executed task, a reply or a project chat back to the launcher.
+                return Ok(
+                    if !draft.is_empty()
+                        && desk.save.is_none()
+                        && desk.outcome.is_none()
+                        && !desk.prompt.is_empty()
+                    {
+                        Return::Unsent(desk.prompt)
+                    } else {
+                        Return::Home
+                    },
+                );
+            }
             Exit::Advanced | Exit::Assistants => {
                 if !super::workspace_view(
                     root,
@@ -722,7 +741,7 @@ pub(super) fn open(
                     access,
                     exit == Exit::Assistants,
                 )? {
-                    return Ok(false);
+                    return Ok(Return::Quit);
                 }
                 let mut next = Desk::new(root, *access, history, demo)?;
                 if desk.name == next.name

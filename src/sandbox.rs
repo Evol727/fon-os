@@ -165,7 +165,7 @@ fn validate_tree(root: &Path) -> Result<protection::Rules> {
             } else if allowed && meta.is_file() {
                 #[cfg(windows)]
                 {
-                    allowed = fon_appcontainer::single_link(&path)?;
+                    allowed = mone_appcontainer::single_link(&path)?;
                 }
                 #[cfg(unix)]
                 {
@@ -201,7 +201,7 @@ enum Before {
 }
 enum Child {
     #[cfg(windows)]
-    App(fon_appcontainer::Child),
+    App(mone_appcontainer::Child),
     Linux(std::process::Child),
 }
 impl Child {
@@ -326,7 +326,7 @@ impl Run {
         let guest = scratch.0.join("work");
         #[cfg(windows)]
         let container = if tools.is_none() {
-            Some(fon_appcontainer::Container::new().map_err(|e| {
+            Some(mone_appcontainer::Container::new().map_err(|e| {
                 format!(
                     "{} · {e}",
                     tr(
@@ -553,9 +553,9 @@ fn bridge_command(guest: &Path, exe: &Path, cli: &Path) -> Result<Command> {
             "--exec",
             "/usr/bin/env",
             "-i",
-            "HOME=/home/fon",
+            "HOME=/home/mOne",
             "TMPDIR=/tmp",
-            "PATH=/fon-tools:/usr/local/bin:/usr/bin:/bin",
+            "PATH=/mOne-tools:/usr/local/bin:/usr/bin:/bin",
             "LANG=C.UTF-8",
             "FON_SANDBOX=1",
             "NO_COLOR=1",
@@ -569,16 +569,16 @@ fn bridge_command(guest: &Path, exe: &Path, cli: &Path) -> Result<Command> {
         .arg(wsl_path(guest)?)
         .args(["/work", "--chdir", "/work", "--ro-bind"])
         .arg(&bwrap)
-        .arg("/fon-tools/bwrap")
+        .arg("/mOne-tools/bwrap")
         .arg("--ro-bind")
         .arg(wsl_path(&bin.join("rg"))?)
-        .arg("/fon-tools/rg")
+        .arg("/mOne-tools/rg")
         .arg("--ro-bind")
-        .arg(wsl_path(&bin.join("fon"))?)
-        .arg("/fon")
+        .arg(wsl_path(&bin.join("mOne"))?)
+        .arg("/mOne")
         .arg("--ro-bind")
         .arg(wsl_path(cli)?)
-        .args(["/codex", "--", "/fon", "__codex-bridge"])
+        .args(["/codex", "--", "/mOne", "__codex-bridge"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -592,7 +592,7 @@ const ISOLATE: &[&str] = &[
     "--cap-drop",
     "ALL",
     "--hostname",
-    "fon",
+    "mOne",
 ];
 const MOUNTS: &[&str] = &[
     "--proc",
@@ -604,7 +604,7 @@ const MOUNTS: &[&str] = &[
     "--tmpfs",
     "/home",
     "--dir",
-    "/home/fon",
+    "/home/mOne",
     "--bind",
 ];
 
@@ -628,12 +628,12 @@ fn linux_command(
         .env(
             "PATH",
             if tools.is_some() {
-                "/fon-tools:/usr/local/bin:/usr/bin:/bin"
+                "/mOne-tools:/usr/local/bin:/usr/bin:/bin"
             } else {
                 "/usr/local/bin:/usr/bin:/bin"
             },
         )
-        .env("HOME", "/home/fon")
+        .env("HOME", "/home/mOne")
         .env("TMPDIR", "/tmp")
         .env("LANG", "C.UTF-8")
         .args(ISOLATE);
@@ -660,12 +660,12 @@ fn linux_command(
     if let Some((exe, cli)) = tools {
         cmd.arg("--ro-bind")
             .arg(crate::agent::resolve("bwrap").ok_or("bwrap missing")?)
-            .arg("/fon-tools/bwrap");
+            .arg("/mOne-tools/bwrap");
         cmd.arg("--ro-bind")
             .arg(exe)
-            .args(["/fon", "--ro-bind"])
+            .args(["/mOne", "--ro-bind"])
             .arg(cli)
-            .args(["/codex", "--", "/fon", "__codex-bridge"])
+            .args(["/codex", "--", "/mOne", "__codex-bridge"])
             .stdin(Stdio::piped());
     } else {
         cmd.arg("--")

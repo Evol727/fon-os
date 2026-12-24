@@ -8,15 +8,17 @@ use ratatui::{
     widgets::{Block, BorderType, Paragraph, Wrap},
 };
 
-pub(super) const BG: Color = Color::Rgb(13, 18, 27);
-pub(super) const PANEL: Color = Color::Rgb(22, 30, 43);
-pub(super) const ACTIVE: Color = Color::Rgb(21, 57, 62);
-pub(super) const MINT: Color = Color::Rgb(100, 232, 198);
-pub(super) const BLUE: Color = Color::Rgb(143, 188, 255);
+pub(super) const BG: Color = Color::Rgb(11, 16, 24);
+pub(super) const PANEL: Color = Color::Rgb(18, 26, 38);
+pub(super) const SURFACE: Color = Color::Rgb(25, 37, 52);
+pub(super) const ACTIVE: Color = Color::Rgb(19, 52, 58);
+pub(super) const EDGE: Color = Color::Rgb(69, 123, 126);
+pub(super) const MINT: Color = Color::Rgb(101, 233, 200);
+pub(super) const BLUE: Color = Color::Rgb(137, 190, 255);
 pub(super) const GOLD: Color = Color::Rgb(248, 199, 113);
 const RED: Color = Color::Rgb(255, 132, 147);
-pub(super) const INK: Color = Color::Rgb(224, 233, 246);
-pub(super) const DIM: Color = Color::Rgb(144, 161, 185);
+pub(super) const INK: Color = Color::Rgb(232, 239, 248);
+pub(super) const DIM: Color = Color::Rgb(155, 173, 193);
 const FAINT: Color = Color::Rgb(99, 120, 147);
 
 pub(super) fn safe(value: &str) -> String {
@@ -55,12 +57,56 @@ pub(super) fn language_hint() -> Line<'static> {
     .right_aligned()
 }
 
+/// Keep language and offline controls in place when switching Studio screens.
+pub(super) fn studio_header(
+    f: &mut Frame,
+    controls: &mut super::Controls,
+    title: &str,
+    online: bool,
+) {
+    let bar = Rect::new(0, 0, f.area().width, 3);
+    fill(f, bar, PANEL);
+    let area = bar.inner(Margin::new(if bar.width >= 96 { 3 } else { 2 }, 0));
+    let lang = language_hint();
+    let x = area.right() - lang.width() as u16;
+    controls.add(
+        Rect::new(x, 1, lang.width() as u16, 1),
+        Target::Key(KeyCode::F(2)),
+    );
+    at(f, area, 1, lang);
+    let lock = if online {
+        Line::from(vec![
+            "F3 ".fg(MINT).bold(),
+            tr("Offline only", "仅离线").fg(INK),
+        ])
+    } else {
+        Line::from(tr("● Offline", "● 已锁定离线")).fg(GOLD)
+    };
+    let width = lock.width() as u16;
+    let region = Rect::new(x - width - 3, 1, width, 1);
+    if online {
+        controls.add(region, Target::Key(KeyCode::F(3)));
+    }
+    at(f, region, 0, lock);
+    let available = (region.x - area.x).saturating_sub(13) as usize;
+    at(
+        f,
+        area,
+        1,
+        Line::from(vec![
+            " mOne ".bg(ACTIVE).fg(MINT).bold(),
+            "  /  ".fg(FAINT),
+            clip(title, available).bold().fg(INK),
+        ]),
+    );
+}
+
 fn header(f: &mut Frame, app: &App, area: Rect) -> Rect {
     fill(f, area, PANEL);
     let name = if app.sample {
         tr("shipping-rs", "包邮规则").to_owned()
     } else {
-        safe(&app.root.file_name().unwrap_or_default().to_string_lossy())
+        app.project_label.clone()
     };
     let button = language_hint();
     let [title, language] =
@@ -77,7 +123,7 @@ fn header(f: &mut Frame, app: &App, area: Rect) -> Rect {
         1,
         Line::from(vec![
             "  ".into(),
-            " FON OS ".bg(MINT).fg(BG).bold(),
+            " mOne ".bg(MINT).fg(BG).bold(),
             "   /  ".fg(FAINT),
             clip(
                 &name,
@@ -293,7 +339,7 @@ pub(super) fn changes(patch: &[u8]) -> (usize, usize) {
     (add, del)
 }
 
-// Fon always uses --no-renames and a/ and b/ prefixes. A filename
+// mOne always uses --no-renames and a/ and b/ prefixes. A filename
 // itself can contain " b/", so don't split on an arbitrary occurrence.
 pub(super) fn diff_file(header: &str) -> String {
     for (i, _) in header.match_indices(" b/") {
@@ -627,8 +673,8 @@ fn detail(f: &mut Frame, app: &mut App, area: Rect, example: Option<bool>) {
             }
             Status::Error(e) => e.clone(),
             Status::Ready => tr(
-                "Launch with a check: fon tui -- cargo test",
-                "请用 fon tui -- cargo test 指定检查命令。",
+                "Launch with a check: mOne tui -- cargo test",
+                "请用 mOne tui -- cargo test 指定检查命令。",
             )
             .into(),
             _ => tr("Waiting for output…", "等待检查完成…").into(),
@@ -1139,15 +1185,15 @@ fn dialog(f: &mut Frame, app: &mut App, area: Rect) {
             for label in [
                 tr(
                     "External Codex runs on the host and can read local files.",
-                    "外部 Codex 在 Fon 沙箱外运行，可读取本机文件。",
+                    "外部 Codex 在 mOne 沙箱外运行，可读取本机文件。",
                 ),
                 tr(
                     "Code, chat, inbox and memory may go to the cloud.",
                     "代码、对话历史、消息和共享记忆可能发送到云端。",
                 ),
                 tr(
-                    "No Fon file filters or timeout for Codex.",
-                    "Fon 的敏感文件保护和超时限制不适用于它。",
+                    "No mOne file filters or timeout for Codex.",
+                    "mOne 的敏感文件保护和超时限制不适用于它。",
                 ),
                 tr(
                     "Request offline shell. Codex manages approvals.",

@@ -46,8 +46,8 @@ pub(crate) fn storage(root: &Path) -> Result<PathBuf> {
     let store = root.join(".fon");
     if !store.try_exists()? {
         return Err(tr(
-            "No workspaces here. Run 'fon new A' in the project root.",
-            "没有找到副本。请在项目根目录运行 fon new A。",
+            "No workspaces here. Run 'mOne new A' in the project root.",
+            "没有找到副本。请在项目根目录运行 mOne new A。",
         )
         .into());
     }

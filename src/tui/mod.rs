@@ -153,6 +153,7 @@ impl Mode {
 
 struct App<'a> {
     root: &'a Path,
+    project_label: String,
     access: Access,
     sample: bool,
     command: &'a [&'a str],
@@ -185,6 +186,7 @@ impl<'a> App<'a> {
     ) -> Result<Self> {
         let mut app = Self {
             root,
+            project_label: home::project_label(root),
             access: access.into(),
             sample,
             command,
@@ -283,8 +285,8 @@ impl<'a> App<'a> {
             {
                 Status::Error(
                     tr(
-                        "Large patch. Review with fon diff in a terminal.",
-                        "改动较大，请在终端通过 fon diff 单独查看。",
+                        "Large patch. Review with mOne diff in a terminal.",
+                        "改动较大，请在终端通过 mOne diff 单独查看。",
                     )
                     .into(),
                 )
@@ -529,8 +531,8 @@ impl<'a> App<'a> {
             F(9) if self.selected().is_some() => self.open_relay()?,
             F(10) if self.access.commands == Policy::Host => {
                 self.notice = tr(
-                    "Open fon studio for Smart Sandbox.",
-                    "请从工作台 fon studio 打开智能沙箱。",
+                    "Open mOne studio for Smart Sandbox.",
+                    "请从工作台 mOne studio 打开智能沙箱。",
                 )
                 .into();
             }
@@ -558,8 +560,8 @@ impl<'a> App<'a> {
             }
             Char('t') if self.command.is_empty() => {
                 self.notice = tr(
-                    "No check set. Start with fon tui -- YOUR_COMMAND",
-                    "未指定测试命令。请用 fon tui -- 你的测试命令 启动。",
+                    "No check set. Start with mOne tui -- YOUR_COMMAND",
+                    "未指定测试命令。请用 mOne tui -- 你的测试命令 启动。",
                 )
                 .into()
             }
@@ -701,12 +703,17 @@ impl Drop for App<'_> {
 fn session<T>(run: impl FnOnce(&mut ratatui::DefaultTerminal) -> Result<T>) -> Result<T> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err(tr(
-            "Open an interactive terminal to use 'fon tui'.",
-            "请在交互式终端中打开 fon tui。",
+            "Open an interactive terminal to use 'mOne tui'.",
+            "请在交互式终端中打开 mOne tui。",
         )
         .into());
     }
     let mut terminal = ratatui::try_init()?;
+    // Direct launches and shortcuts both bypass the Windows batch launcher.
+    let _ = crossterm::execute!(
+        io::stdout(),
+        crossterm::terminal::SetTitle(env!("CARGO_PKG_NAME"))
+    );
     let _ = crossterm::execute!(io::stdout(), event::EnableBracketedPaste);
     let mouse = crossterm::execute!(io::stdout(), event::EnableMouseCapture).is_ok();
     let result = run(&mut terminal);

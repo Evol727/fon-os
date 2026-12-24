@@ -3,10 +3,10 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-// A caller running Fon inside a hook may have Git pointed at the parent project.
+// A caller running mOne inside a hook may have Git pointed at the parent project.
 pub fn in_dir(program: &str, dir: &Path) -> Command {
     let mut cmd = Command::new(program);
-    // The one-shot connector credential belongs only to Fon. Never pass it
+    // The one-shot connector credential belongs only to mOne. Never pass it
     // through to Git, a project command, an assistant or its descendants.
     cmd.current_dir(dir).env_remove(crate::connector::KEY_ENV);
     for key in [
@@ -67,8 +67,8 @@ pub fn head(dir: &Path) -> Result<String> {
 pub fn revision(dir: &Path) -> Result<Option<String>> {
     if !dir.join(".git").try_exists()? {
         return Err(tr(
-            "Run from a Git repository root, or try 'fon demo'.",
-            "请在 Git 项目根目录运行。可先用 fon demo 体验。",
+            "Run from a Git repository root, or try 'mOne demo'.",
+            "请在 Git 项目根目录运行。可先用 mOne demo 体验。",
         )
         .into());
     }
@@ -239,7 +239,7 @@ fn snapshot_in(work: &Path, base: &str, source: Option<&Path>) -> Result<String>
     directory(&work.join(".git"))?;
     let index = work
         .join(".git")
-        .join(format!("fon-index-{}", std::process::id()));
+        .join(format!("mOne-index-{}", std::process::id()));
     let indexed = || {
         let mut cmd = command(work);
         cmd.env("GIT_INDEX_FILE", &index);

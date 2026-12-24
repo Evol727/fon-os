@@ -4,7 +4,7 @@ cd /d "%~dp0"
 set "tools=%~dp0.tools"
 set "project="
 set "copy="
-rem A Fon copy contains the tracked source, but not the ignored Rust toolchain.
+rem A mOne copy contains the tracked source, but not the ignored Rust toolchain.
 rem Reuse the original's tools only inside its .fon\tasks\NAME\work directory.
 if not exist "%tools%\cargo\bin\cargo.exe" if exist "..\base" (
   for %%D in ("..") do set "copy=%%~nxD"

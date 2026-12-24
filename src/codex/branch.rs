@@ -27,7 +27,7 @@ fn exchange(input: impl Read, mut output: impl Write, source: &str, work: &Path)
         None
     };
     let init = json!({"method":"initialize","id":1,"params":{
-        "clientInfo":{"name":"fon","version":env!("CARGO_PKG_VERSION")}
+        "clientInfo":{"name":"mOne","version":env!("CARGO_PKG_VERSION")}
     }});
     writeln!(output, "{init}").ok()?;
     output.flush().ok()?;

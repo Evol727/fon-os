@@ -522,7 +522,7 @@ fn navigate_checks_and_protect_reviewed_patch() {
 #[test]
 fn language_picker_preserves_drafts_and_blocks_assistant_approval() {
     use KeyCode::*;
-    let dir = std::env::temp_dir().join(format!("fon-language-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("mOne-language-{}", std::process::id()));
     let mut app = App::new(&dir, false, &[], Policy::Host).unwrap();
     app.mode = Mode::Save("草稿 Qy".into());
     for (w, h) in [(60, 16), (104, 28)] {
@@ -557,7 +557,7 @@ fn language_picker_preserves_drafts_and_blocks_assistant_approval() {
 #[test]
 fn empty_and_small_frames_block_invisible_actions() {
     use KeyCode::*;
-    let dir = std::env::temp_dir().join(format!("fon-empty-ui-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("mOne-empty-ui-{}", std::process::id()));
     let mut app = App::new(&dir, false, &[], Policy::Host).unwrap();
     for size in [(1, 1), (59, 15), (60, 16), (80, 24), (132, 38)] {
         let terminal = render(&mut app, size.0, size.1);
@@ -583,7 +583,7 @@ fn empty_and_small_frames_block_invisible_actions() {
 fn fork_shortcut_and_invalid_check_do_not_destroy_the_diff() {
     use KeyCode::*;
     let root = demo::create().unwrap();
-    let mut app = App::new(&root, false, &["fon-no-such-check-123456"], Policy::Host).unwrap();
+    let mut app = App::new(&root, false, &["mOne-no-such-check-123456"], Policy::Host).unwrap();
     settle(&mut app);
     assert!(matches!(app.rows[0].status, Status::Error(_)));
     assert!(!app.rows[0].patch.is_empty());

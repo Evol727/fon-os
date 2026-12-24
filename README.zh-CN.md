@@ -1,42 +1,46 @@
-# Fon OS
+<img src="docs/mOne.png" alt="" width="84" height="84" align="right">
 
-**打开项目 → 说出需求 → 查看成果**
+# mOne
 
-自动准备副本和存档，确认后才写回原项目。
+**说出需求，mOne 帮你找项目。满意了再写回。**
 
-[English](README.md) · [Windows x64 下载](https://github.com/Evol727/fon-os/releases/download/v0.2.0/fon-v0.2.0-windows-x86_64.zip) · [Linux x64 下载](https://github.com/Evol727/fon-os/releases/download/v0.2.0/fon-v0.2.0-linux-x86_64.tar.gz) · [发行说明](https://github.com/Evol727/fon-os/releases/tag/v0.2.0) · [反馈](https://github.com/Evol727/fon-os/issues)
+输入「帮我在 mOne 的工具栏加个搜索按钮」，下面就会显示匹配的本地项目。核对路径后，让 AI 在副本里改。你可以看差异、换个思路再试，也可以从改动前的存档重新开始。
 
-**v0.2.0**　已经用 ChatGPT 登录 Codex？打开项目后直接输入需求。这个入口在 Windows 上无需 WSL、独立 API 密钥或额外的安装脚本。[核对 SHA-256](https://github.com/Evol727/fon-os/releases/download/v0.2.0/SHA256SUMS)
+[English](README.md) · [Windows x64 下载](https://github.com/Evol727/mOne/releases/download/v0.2.1/mOne-v0.2.1-windows-x86_64.zip) · [Linux x64 下载](https://github.com/Evol727/mOne/releases/download/v0.2.1/mOne-v0.2.1-linux-x86_64.tar.gz) · [发行说明](https://github.com/Evol727/mOne/releases/tag/v0.2.1) · [反馈](https://github.com/Evol727/mOne/issues)
+
+![mOne 工作台根据需求匹配本地项目](docs/studio.zh-CN.png)
+
+**升级到 v0.2.1**　Fon OS 已更名为 mOne。请解压到新目录，把快捷方式或脚本里的程序改为 Windows 的 `mOne.exe` 或 Linux 的 `mOne`。保留原有 `.fon` 文件夹、设置和 `FON_*` 环境变量即可。[核对 SHA-256](https://github.com/Evol727/mOne/releases/download/v0.2.1/SHA256SUMS)
 
 ## 开始使用工作台
 
-Windows 请完整解压，双击 `fon.exe`。Linux 解压后运行 `./fon studio`，离线沙箱需要 bubblewrap。离线演示、普通文件夹存档和读档无需 AI 账号。源码构建用 `cargo run --locked --release -- studio`。
+Windows 请完整解压，双击 `mOne.exe`。Linux 解压后运行 `./mOne studio`，离线沙箱需要 bubblewrap。离线演示、普通文件夹存档和读档无需 AI 账号。源码构建用 `cargo run --locked --release -- studio`。
 
-1. **打开项目**。选「继续」，或按 **P** 粘贴可信的项目路径。浏览目录时选「用当前文件夹开始」。想从零开始，在项目外按 **N** 新建文件夹。打开失败时，回车重试、Esc 返回、P 修改路径。
-2. **说出需求**。检测到本机 Codex 后，工作台默认选择「Codex · ChatGPT 登录」。例如输入「给首页加一个深色模式，保留现有布局」，按回车核对内容和权限，按 **Y** 仅允许本轮。Fon 先存档，再通过本机客户端检查登录。**Esc** 请求停止，**F3** 停止并锁定离线至退出。
+1. **直接输入需求**。打开就能打字，例如「帮我在 mOne 加个按钮」。mOne 会在输入框下方显示匹配的项目。匹配明确时直接按回车，同名或线索不足时用 **↑ ↓** 或鼠标选一个。只输入项目名可以先打开项目。留空按回车继续上次的项目。
+2. **核对项目和需求**。检测到本机 Codex 后，工作台默认选择「Codex · ChatGPT 登录」。核对项目位置、需求和权限后按 **Y** 仅允许本轮。副本里有待审查的修改时，先看改动，按 **C** 继续刚才的需求。mOne 先存档，再通过本机客户端检查登录。**Esc** 请求停止，**F3** 停止并锁定离线至退出。
 3. **查看成果**。按 **V** 看文件差异，**L** 看检查结果，**C** 继续优化，**D → Y** 从本轮前的存档恢复到新副本。任务失败时按 **C** 可修改原需求再试。**回车 → Y** 将副本中积累的全部修改写回原项目，不自动提交。写回后按 **C** 接着做下一项任务。
 
 **首次使用**　请先在本机 [Codex](https://developers.openai.com/codex/cli/) 中[使用 ChatGPT 登录](https://developers.openai.com/codex/auth)。Windows 优先使用桌面应用附带的 `codex.exe`，也可用 PATH 中的原生程序。Linux 需要 PATH 中的 `codex`。首页 **F1** 可查看程序路径。若登录未被识别，请核对同一客户端的 `codex login status`。在 Windows 上请先完成 Codex 自己的沙箱设置。
 
 | 按 F7 选择 | 需要什么 | 运行范围 |
 | --- | --- | --- |
-| Codex · ChatGPT 登录 | 本机 Codex 和 ChatGPT 账号额度 | 在临时副本里运行，由 Codex 管理权限，位于 Fon 沙箱外 |
-| Codex · Fon 隔离运行 (API) | 单独计费的 API 密钥和隔离工具 | 临时副本，命令离线，Fon 转发模型请求 |
+| Codex · ChatGPT 登录 | 本机 Codex 和 ChatGPT 账号额度 | 在临时副本里运行，由 Codex 管理权限，位于 mOne 沙箱外 |
+| Codex · mOne 隔离运行 (API) | 单独计费的 API 密钥和隔离工具 | 临时副本，命令离线，mOne 转发模型请求 |
 | 本地检查 | 无需 AI 账号 | 离线检查副本 |
 
-使用在线助手时，代码和命令输出可能发送给 OpenAI。请移除不应发送的数据，只打开可信项目。登录模式允许 Codex 在自身权限范围内访问本机文件。失败时 Fon 会停下来，不自动切换模式。详细限制见[联网范围](docs/networking.zh-CN.md)。
+使用在线助手时，代码和命令输出可能发送给 OpenAI。请移除不应发送的数据，只打开可信项目。登录模式允许 Codex 在自身权限范围内访问本机文件。失败时 mOne 会停下来，不自动切换模式。详细限制见[联网范围](docs/networking.zh-CN.md)。
 
 **接着聊**　按 **F6** 可选新对话或附带本次工作台上次回复的前 2000 字。切换助手会清除这段上下文，保留草稿。想接续原项目完整对话，请用 **F1 高级工具 → F7**。读档只恢复文件。
 
-**先试离线演示**　按 **D → 回车** 修改包邮门槛，再按 **C → 回车** 补一个测试。**V** 查看实际差异，**D → Y** 只回退第二轮。演示使用临时项目和预设脚本，只检查源码文本。
+**先试离线演示**　在首页按 **Tab** 进入「我的项目」，再按 **D → 回车** 修改包邮门槛，按 **C → 回车** 补一个测试。**V** 查看实际差异，**D → Y** 只回退第二轮。演示使用临时项目和预设脚本，只检查源码文本。
 
-### 可选的 Fon 隔离模式 (API)
+### 可选的 mOne 隔离模式 (API)
 
-**Windows x64** 需要 WSL 2 和名为 `Ubuntu` 的发行版。在解压目录双击 `setup-codex.cmd`，按 Y 从官方 npm 下载约 155 MiB 的 Codex 工具，校验通过后重开 Fon。安装只影响解压目录。保留 `linux` 文件夹，使用本机盘符和默认的 `/mnt` 挂载。
+**Windows x64** 需要 WSL 2 和名为 `Ubuntu` 的发行版。在解压目录双击 `setup-codex.cmd`，按 Y 从官方 npm 下载约 155 MiB 的 Codex 工具，校验通过后重开 mOne。安装只影响解压目录。保留 `linux` 文件夹，使用本机盘符和默认的 `/mnt` 挂载。
 
 Linux x64 需要可直接运行的原生 Codex 二进制文件与 bubblewrap。两端都需要系统 curl 和宿主环境变量 `FON_OPENAI_API_KEY`。不要把密钥写进项目、聊天或启动脚本。桌面登录不会转入隔离环境。缺少这些条件仍可用离线功能。
 
-此模式每轮最多 12 次模型请求。只有 Fon 的宿主连接器能向固定的 OpenAI 接口发出它核准的请求。项目检查仍在 Windows AppContainer 或 Linux bubblewrap 中离线执行。见[联网范围与限制](docs/networking.zh-CN.md)。
+此模式每轮最多 12 次模型请求。只有 mOne 的宿主连接器能向固定的 OpenAI 接口发出它核准的请求。项目检查仍在 Windows AppContainer 或 Linux bubblewrap 中离线执行。见[联网范围与限制](docs/networking.zh-CN.md)。
 
 ### 已经做到一半的项目
 
@@ -46,26 +50,28 @@ Linux x64 需要可直接运行的原生 Codex 二进制文件与 bubblewrap。�
 
 自动检查只在离线沙箱中运行识别到的 Cargo、Node 或 Python 测试，测试过程产生的文件不写入副本。缺少匹配的工具或项目结构时仅检查空白字符。查看具体结果，避免把它当作测试通过。工作台会随窗口大小重排，字体由终端控制。
 
-项目内 **F1 高级工具** 保留旧工作区、手动存读档、交互式助手、协作和智能沙箱。**F2** 选择语言，**F3** 锁定离线到退出。旧版双方案演示可运行 `fon --sandbox tui --demo`。
+项目内 **F1 高级工具** 保留旧工作区、手动存读档、交互式助手、协作和智能沙箱。**F2** 选择语言，**F3** 锁定离线到退出。旧版双方案演示可运行 `mOne --sandbox tui --demo`。
 
 ## 项目管理与高级工具
 
-已有项目可点「继续」，也可以按 **F** 收藏，按 **Del** 只移除记录。项目移走后可更新路径。打开项目不会自动启动助手，也不沿用联网授权。
+mOne 在本机匹配文件夹名、顶层文件名和 README 开头的关键词。如果文件夹还用旧名，也可输入 README 一级标题中的简短英文项目名。匹配不调用模型。只在输入时查找最近和收藏的项目、它们的同级目录、当前工作位置，以及用户目录下的 `Projects`、`Code`、`Desktop`、`Documents`、`source/repos` 和「项目」。查找有数量上限，只看一层子目录，每个项目最多读取两份 README 各 2 KiB。隐藏目录、链接和常见敏感目录会跳过。
 
-首页点 **F1 环境检查**，查看 Git、Codex 和离线沙箱的基础条件，按 **R** 重新检测。Fon 只查找助手程序，不会登录。Windows 会尝试创建并释放临时 AppContainer 配置，Linux 检查 bubblewrap 和用户命名空间设置。每次运行时仍要实际建立隔离。
+按 **Tab** 到「我的项目」可以保留输入的需求，手动选项目，或按 **P** 粘贴可信的文件夹路径。浏览到项目外时按 **N** 可新建文件夹。按 **F** 收藏，**Del** 只移除记录。打开失败时回车重试、Esc 返回、P 修改路径。打开项目不会自动启动助手，也不沿用联网授权。
+
+首页点 **F1 环境检查**，查看 Git、Codex 和离线沙箱的基础条件，按 **R** 重新检测。mOne 只查找助手程序，不会登录。Windows 会尝试创建并释放临时 AppContainer 配置，Linux 检查 bubblewrap 和用户命名空间设置。每次运行时仍要实际建立隔离。
 
 在项目里按 **F1** 打开高级工具。这里的 **F6** 是存档时间线，任务输入页的 **F6** 用来选择本轮上下文。
 **回到助手修改前。** 从 **F7** 启动助手前会自动存档，失败就停止。**F6** 按本机时间从新到旧列出各副本的存档。**Tab** 跳到当前副本最近一次助手启动前，回车核对新副本名，再回车读档。旧版存档保留标题并标为「旧版」，仍可手动选择。写回原项目始终需要另外确认。
 
 ### 高级工具中的外部助手
 
-此入口在 Fon 沙箱外运行，可使用桌面登录和历史记录。请只对可信项目使用。在高级工具中选中副本 A，按 **F7 → Codex → 回车**。第一次选「接入原项目」，按标题、时间和编号尾段核对要带过来的对话。按回车查看启动信息，确认后选择「仅允许本次」。下次选「继续副本」，就能接着 A 自己的进度聊。**N** 选空白对话，**R** 刷新。原来的对话保留，两边的后续消息分别记录。
+此入口在 mOne 沙箱外运行，可使用桌面登录和历史记录。请只对可信项目使用。在高级工具中选中副本 A，按 **F7 → Codex → 回车**。第一次选「接入原项目」，按标题、时间和编号尾段核对要带过来的对话。按回车查看启动信息，确认后选择「仅允许本次」。下次选「继续副本」，就能接着 A 自己的进度聊。**N** 选空白对话，**R** 刷新。原来的对话保留，两边的后续消息分别记录。
 
-Fon 只查找当前项目根目录和本副本对应的本机记录。需要支持[本地会话分叉](https://developers.openai.com/codex/app-server)和 [resume](https://developers.openai.com/codex/cli/reference/#codex-resume) 的 Codex CLI。历史里的绝对路径仍可能指向原项目，执行操作前请核对当前目录。存档只恢复项目文件。
+mOne 只查找当前项目根目录和本副本对应的本机记录。需要支持[本地会话分叉](https://developers.openai.com/codex/app-server)和 [resume](https://developers.openai.com/codex/cli/reference/#codex-resume) 的 Codex CLI。历史里的绝对路径仍可能指向原项目，执行操作前请核对当前目录。存档只恢复项目文件。
 
 ### 智能沙箱预览
 
-在任务输入页或成果页按 **F10**，即可查看本轮的本地诊断。Fon 会区分测试失败、超时、可能缺少依赖、找不到工具和仅检查空白字符等情况。想进一步提问时，输入问题，回车核对发给 OpenAI 的全文。Fon 只附加检查状态和增删行数。**Y** 授权一次，回复仅供阅读。项目命令继续在离线沙箱中运行。
+在任务输入页或成果页按 **F10**，即可查看本轮的本地诊断。mOne 会区分测试失败、超时、可能缺少依赖、找不到工具和仅检查空白字符等情况。想进一步提问时，输入问题，回车核对发给 OpenAI 的全文。mOne 只附加检查状态和增删行数。**Y** 授权一次，回复仅供阅读。项目命令继续在离线沙箱中运行。
 
 本地诊断和预览无需账号。在线提问单独使用系统 curl 和环境变量 `FON_OPENAI_API_KEY`，可能产生 API 费用。**F3** 锁定离线后仍可看本地诊断。详见[联网范围和限制](docs/networking.zh-CN.md)。
 
@@ -73,11 +79,11 @@ Fon 只查找当前项目根目录和本副本对应的本机记录。需要支�
 
 ### 两个助手怎么交接工作
 
-先安装 Git。Windows 用户解压后双击 **[relay-demo.cmd](relay-demo.cmd)**，无需安装 Rust。Linux 用户安装 bubblewrap 后运行 `./fon --sandbox tui --demo`。等检查结束，选中 **B**，点 **F9 协作**。A 把包邮门槛 5000 分写进共享记忆，又单独告诉 B，恰好 50 元的订单仍会收运费。B 从共享记忆读取数字来生成自己的方案。整个演示使用临时项目，不需要联网或登录 AI。
+先安装 Git。Windows 用户解压后双击 **[relay-demo.cmd](relay-demo.cmd)**，无需安装 Rust。Linux 用户安装 bubblewrap 后运行 `./mOne --sandbox tui --demo`。等检查结束，选中 **B**，点 **F9 协作**。A 把包邮门槛 5000 分写进共享记忆，又单独告诉 B，恰好 50 元的订单仍会收运费。B 从共享记忆读取数字来生成自己的方案。整个演示使用临时项目，不需要联网或登录 AI。
 
 点「写结论」默认更新当前副本的项目共享笔记。按 **Tab** 切换为指定副本，输入一条结论后点「发送」。切到接收方，按 **F9** 即可查看。已经打开协作面板时，再按 F9 刷新。
 
-只有明确发送的内容才会记入协作记录。下次启动助手时，Fon 自动提供消息和共享记忆快照。助手需要支持读取这些数据，运行中的聊天不会自动插入新指令。详见[命令、脚本与安全边界](docs/relay.zh-CN.md)。
+只有明确发送的内容才会记入协作记录。下次启动助手时，mOne 自动提供消息和共享记忆快照。助手需要支持读取这些数据，运行中的聊天不会自动插入新指令。详见[命令、脚本与安全边界](docs/relay.zh-CN.md)。
 
 ### 常用操作
 
@@ -95,19 +101,19 @@ Fon 只查找当前项目根目录和本副本对应的本机记录。需要支�
 
 **在高级工具里用 Codex**　选择可信项目的副本，再点「助手」→「Codex」→「选择对话」→「核对」。核对程序路径和副本。只有选择「仅允许本次」且自动存档成功，才会启动联网 Codex。退出助手后查看差异。写回原项目需要另行确认。
 
-**高级工具的权限范围**　交互式 Codex 在 Fon 的离线沙箱外使用本机账号，可能读取本机文件并把项目内容发送到云端。Fon 请求 Codex 使用 `workspace-write` 和 `on-request`，实际权限由 Codex 管理。Fon 的敏感路径过滤和超时限制不覆盖这次会话。首次使用时 Codex 可能要求你确认是否信任文件夹，只信任自己了解的项目。
+**高级工具的权限范围**　交互式 Codex 在 mOne 的离线沙箱外使用本机账号，可能读取本机文件并把项目内容发送到云端。mOne 请求 Codex 使用 `workspace-write` 和 `on-request`，实际权限由 Codex 管理。mOne 的敏感路径过滤和超时限制不覆盖这次会话。首次使用时 Codex 可能要求你确认是否信任文件夹，只信任自己了解的项目。
 
-工作台里的其他助手、自定义程序和检查仍在离线沙箱内。按 **F3** 会关闭本次工作台的联网选项直到退出。显式使用 `--sandbox`、`--timeout` 或 `FON_SANDBOX=1` 启动也会保持纯离线。Fon 自己的 Git 管理操作仍在本机执行。[联网权限设计](docs/networking.zh-CN.md)
+工作台里的其他助手、自定义程序和检查仍在离线沙箱内。按 **F3** 会关闭本次工作台的联网选项直到退出。显式使用 `--sandbox`、`--timeout` 或 `FON_SANDBOX=1` 启动也会保持纯离线。mOne 自己的 Git 管理操作仍在本机执行。[联网权限设计](docs/networking.zh-CN.md)
 
 ## 先试一次存档和读档
 
-建议先按上面的步骤启动工作台。Windows 双击 `tui.cmd` 或 Linux 运行 `./fon home` 会打开默认使用本机权限的普通首页。
+建议先按上面的步骤启动工作台。Windows 双击 `tui.cmd` 或 Linux 运行 `./mOne home` 会打开默认使用本机权限的普通首页。
 
 **按 F2 或点击右上角语言名称。** 用方向键或鼠标选中「简体中文」或「English」，回车确认并记住偏好。Esc 取消，已经输入的内容会保留。
 
 ![普通模式的项目首页](docs/home.zh-CN.png)
 
-1. 运行 `fon --sandbox tui --demo` 进入双方案演示。无需 AI 账号。等检查结束，默认选中方案 B。
+1. 运行 `mOne --sandbox tui --demo` 进入双方案演示。无需 AI 账号。等检查结束，默认选中方案 B。
 2. 按 **S**，输入“第一次通过”，按回车。也可以留空快速保存。
 3. 按 **L**，用上下键选择存档。回车查看新副本名称，再按回车接受默认名 C。
 4. A、B 和新建的 C 都能继续使用。按 Q 退出。
@@ -116,36 +122,36 @@ Fon 只查找当前项目根目录和本副本对应的本机记录。需要支�
 
 ## 让助手在自己的项目里工作
 
-1. 选择可信的本地项目。`fon new` 和 `fon fork` 也支持普通文件夹。使用 Git 引擎时，命令行新建副本要求提交记录和干净的项目。
+1. 选择可信的本地项目。`mOne new` 和 `mOne fork` 也支持普通文件夹。使用 Git 引擎时，命令行新建副本要求提交记录和干净的项目。
 2. 在工作台内打开项目，按 **F1** 进入高级工具。如需更多副本，按 **N** 再回车。
-3. 按 **A**，选择本机已安装的 Codex、Claude Code、Gemini CLI、OpenCode，或指定自定义程序。回车查看程序路径，**Y** 确认。Fon 先自动存档，成功后才会启动助手。登录和费用由所选工具决定。
-4. 直接在助手中输入任务。退出助手后，Fon 会重新读取副本的代码差异。按 **L** 可以找回启动前的进度。Rust 项目可按 **T** 再按 Y，依次运行各副本的 `cargo test`。
+3. 按 **A**，选择本机已安装的 Codex、Claude Code、Gemini CLI、OpenCode，或指定自定义程序。回车查看程序路径，**Y** 确认。mOne 先自动存档，成功后才会启动助手。登录和费用由所选工具决定。
+4. 直接在助手中输入任务。退出助手后，mOne 会重新读取副本的代码差异。按 **L** 可以找回启动前的进度。Rust 项目可按 **T** 再按 Y，依次运行各副本的 `cargo test`。
 5. 检查过改动后，按 **Enter** 再按 **Y** 才会写回原项目。写回不会自动提交。
 
 ![选择已安装的助手](docs/agents.zh-CN.png)
 
 > [!IMPORTANT]
-> **普通入口 `fon home`、`tui.cmd` 默认使用宿主权限。** 助手和测试可以读取环境变量、访问原项目和网络。运行离线工具前，可在首页或工作区按 **F3** 开启安全沙箱。存档不能撤销外部操作。
+> **普通入口 `mOne home`、`tui.cmd` 默认使用宿主权限。** 助手和测试可以读取环境变量、访问原项目和网络。运行离线工具前，可在首页或工作区按 **F3** 开启安全沙箱。存档不能撤销外部操作。
 
 ## 离线安全沙箱
 
-在首页先按 **F3**，再按 **D** 体验。沙箱会保持开启直到退出 Fon，界面会显示每次运行的时限。若检查在启动时自动执行，请在子命令前加 `--sandbox`，或提前设置环境变量 `FON_SANDBOX=1`。
+在首页先按 **F3**，再按 **D** 体验。沙箱会保持开启直到退出 mOne，界面会显示每次运行的时限。若检查在启动时自动执行，请在子命令前加 `--sandbox`，或提前设置环境变量 `FON_SANDBOX=1`。
 
 ```powershell
-fon --sandbox home
-fon --sandbox --timeout 60 run A -- cmd.exe /d /c "echo hello>result.txt"
-fon --sandbox compare --json A B -- findstr.exe /L hello result.txt
+mOne --sandbox home
+mOne --sandbox --timeout 60 run A -- cmd.exe /d /c "echo hello>result.txt"
+mOne --sandbox compare --json A B -- findstr.exe /L hello result.txt
 ```
 
-- Windows 使用 AppContainer 和作业对象，需要能创建用户级 AppContainer 配置。请选择容器有权加载的 `.exe`。Fon 只给临时目录授权，不会为工具放宽安装目录的访问权限。
+- Windows 使用 AppContainer 和作业对象，需要能创建用户级 AppContainer 配置。请选择容器有权加载的 `.exe`。mOne 只给临时目录授权，不会为工具放宽安装目录的访问权限。
 - Windows PowerShell 在容器里可能将当前位置显示为 `C:\`。脚本可用 `[Environment]::CurrentDirectory` 获取实际工作目录，用 `[IO.File]::ReadAllText('文件名')` 读取文件。
-- Linux 需要安装 bubblewrap（Ubuntu 可用 `sudo apt install bubblewrap`）并允许用户命名空间。可以试试 `fon --sandbox run A -- sh -c 'echo hello > result.txt'`。系统程序目录只读，工作目录为 `/work`，临时目录为 `/tmp`。
+- Linux 需要安装 bubblewrap（Ubuntu 可用 `sudo apt install bubblewrap`）并允许用户命名空间。可以试试 `mOne --sandbox run A -- sh -c 'echo hello > result.txt'`。系统程序目录只读，工作目录为 `/work`，临时目录为 `/tmp`。
 - `run`、`agent`、`compare`、终端界面的助手和测试都使用同一规则。沙箱启动失败会停止执行。沙箱不联网，不接收交互输入，不传入本机登录凭据和任意环境变量。程序仍能读取 `FON_TASK`、`FON_BASE`，助手还会得到 `FON_SAVE`。需要联网、交互登录或依赖本机缓存的工具可能无法运行。
-- 每次命令都在临时目录运行。命令成功后，Fon 会校验文件，再将改动带回选中的副本。命令失败、取消、出现链接或保留路径、检测到副本被同时修改，都会放弃导入。写回原项目仍需另行确认。
-- **敏感路径保护**会排除 `.env`、`.env.*`、`.ssh`、`.aws`、`.npmrc`、常见凭据文件和 `.pem`、`.key`、`.pfx` 等密钥文件，即使它们已被 Git 跟踪。具体见[文件名匹配规则](https://github.com/Evol727/fon-os/blob/v0.2.0/src/protection.rs)。此外还排除 `.git` 和新增的忽略文件。沙箱内创建受保护的路径，或改动任何目录里的 `.gitignore`、`.gitattributes`，整次改动都不会导入。暂不支持 Git 过滤器属性，以及合计超过 8 MiB 的 Git 规则文件。
+- 每次命令都在临时目录运行。命令成功后，mOne 会校验文件，再将改动带回选中的副本。命令失败、取消、出现链接或保留路径、检测到副本被同时修改，都会放弃导入。写回原项目仍需另行确认。
+- **敏感路径保护**会排除 `.env`、`.env.*`、`.ssh`、`.aws`、`.npmrc`、常见凭据文件和 `.pem`、`.key`、`.pfx` 等密钥文件，即使它们已被 Git 跟踪。具体见[文件名匹配规则](https://github.com/Evol727/mOne/blob/v0.2.1/src/protection.rs)。此外还排除 `.git` 和新增的忽略文件。沙箱内创建受保护的路径，或改动任何目录里的 `.gitignore`、`.gitattributes`，整次改动都不会导入。暂不支持 Git 过滤器属性，以及合计超过 8 MiB 的 Git 规则文件。
 - **每条沙箱命令从启动起默认限时 300 秒**。在子命令前加 `--timeout 60` 就会开启沙箱并改为 60 秒。也可以用环境变量 `FON_TIMEOUT_SECS` 设置沙箱时限。只接受 1 到 86400 的整数秒，命令行参数优先。超时后停止执行，放弃改动并返回 124。比较多个副本时，该行记录 124，后续副本继续运行。宿主模式和 Git 准备阶段不计时。
-- 保护规则按名称匹配。写在其他文件内容或命令参数里的密钥仍可能被读取。本机副本、存档和差异也可能包含敏感文件，请把凭据放在项目外。强行关闭 Fon 可能在磁盘上留下临时副本。
-- 请使用可信的原仓库、Git 配置和系统工具。Fon 的 Git 操作在宿主上执行。系统对应用开放的资源仍可能可读，沙箱没有完整的 CPU、内存或磁盘配额。命令输出按文本处理，标准输出和错误各保留前 64 KiB。沙箱演示仅检查源码文本。
+- 保护规则按名称匹配。写在其他文件内容或命令参数里的密钥仍可能被读取。本机副本、存档和差异也可能包含敏感文件，请把凭据放在项目外。强行关闭 mOne 可能在磁盘上留下临时副本。
+- 请使用可信的原仓库、Git 配置和系统工具。mOne 的 Git 操作在宿主上执行。系统对应用开放的资源仍可能可读，沙箱没有完整的 CPU、内存或磁盘配额。命令输出按文本处理，标准输出和错误各保留前 64 KiB。沙箱演示仅检查源码文本。
 
 ## 试试两种包邮方案
 
@@ -153,7 +159,7 @@ fon --sandbox compare --json A B -- findstr.exe /L hello result.txt
 
 **满 50 元包邮，刚好 50 元算不算？** A 改了金额，却还在用 `>`。B 把它改成 `>=`。左边那条 50.00 元的测试就能看出区别。
 
-运行 `fon --sandbox tui --demo`。按 **↑** 选 A，它漏掉了刚好 50 元的订单。按 **↓** 切回 B，看看它怎样修好这个问题。演示中写回只会更改临时项目。
+运行 `mOne --sandbox tui --demo`。按 **↑** 选 A，它漏掉了刚好 50 元的订单。按 **↓** 切回 B，看看它怎样修好这个问题。演示中写回只会更改临时项目。
 
 按 **Tab** 在改动和检查结果之间切换。演示默认用文字解释示例，按 **V** 可查看原始代码差异和日志，再按一次返回说明。
 
@@ -175,11 +181,11 @@ fon --sandbox compare --json A B -- findstr.exe /L hello result.txt
 | Enter、Y | 打开写回提示，再按 Y 才会写回。其他键取消 |
 | ?、Q | 帮助、退出 |
 
-查看自己的项目时，在项目根目录运行新编译的 `fon tui`。附上命令，例如 `fon tui -- cargo test`，会在每份副本中依次执行。界面显示上次读取的文件，外部修改后按 R 刷新。已查看的副本改动有变化、原项目有待提交内容时，Fon 会拒绝写回。
+查看自己的项目时，在项目根目录运行新编译的 `mOne tui`。附上命令，例如 `mOne tui -- cargo test`，会在每份副本中依次执行。界面显示上次读取的文件，外部修改后按 R 刷新。已查看的副本改动有变化、原项目有待提交内容时，mOne 会拒绝写回。
 
-程序输出和错误各最多保留 64 KiB。未开启沙箱时，退出只会停止直接启动的检查进程。超过 512 KiB 或两万行的补丁请用 `fon diff` 单独审阅。
+程序输出和错误各最多保留 64 KiB。未开启沙箱时，退出只会停止直接启动的检查进程。超过 512 KiB 或两万行的补丁请用 `mOne diff` 单独审阅。
 
-喜欢简单的文字演示，也可以双击 `demo.cmd` 或运行 `fon demo --choose`。
+喜欢简单的文字演示，也可以双击 `demo.cmd` 或运行 `mOne demo --choose`。
 
 ## 存档保留了什么
 
@@ -188,53 +194,53 @@ fon --sandbox compare --json A B -- findstr.exe /L hello result.txt
 读档会校验恢复的文件内容，只在成功后显示新副本。原项目与副本起点不一致时，仍可读档查看，写回会被阻止。重名存档分别保留，可按编号选择。
 
 ```sh
-fon save A "登录完成"
-fon saves
-fon load "登录完成" B
-fon agents
-fon agent B codex
+mOne save A "登录完成"
+mOne saves
+mOne load "登录完成" B
+mOne agents
+mOne agent B codex
 ```
 
-首页保留五个最近的非收藏项目，收藏单独保留。记录目录在 Windows 为 `%LOCALAPPDATA%\fon`，在 Linux 为 `$XDG_STATE_HOME/fon`，后者默认使用 `~/.local/state/fon`。可用 `FON_STATE_DIR` 指定其他绝对路径。Fon 使用 `projects.tsv` 保存路径、收藏标志和选中的副本名。首次读取时兼容 alpha.5 的 `recent.txt`，不改写旧文件。Del 仅移除当前版本的记录，项目文件不受影响。
+首页保留五个最近的非收藏项目，收藏单独保留。记录目录在 Windows 为 `%LOCALAPPDATA%\fon`，在 Linux 为 `$XDG_STATE_HOME/fon`，后者默认使用 `~/.local/state/fon`。可用 `FON_STATE_DIR` 指定其他绝对路径。mOne 使用 `projects.tsv` 保存路径、收藏标志和选中的副本名。首次读取时兼容 alpha.5 的 `recent.txt`，不改写旧文件。Del 仅移除当前版本的记录，项目文件不受影响。
 
 ## 从命令行比较两种方案
 
-`fon lang` 显示当前语言。`fon lang en` 和 `fon lang zh` 分别保存英文和简体中文偏好，保存在最近项目记录旁的 `language.txt` 中。Windows 启动脚本首次默认中文。直接启动 `fon.exe` 时，若未设置偏好，会根据 Windows 显示语言选择中文或英文。手动设置的环境变量 `FON_LANG` 会在启动时优先使用，不会改写已保存的偏好。
+`mOne lang` 显示当前语言。`mOne lang en` 和 `mOne lang zh` 分别保存英文和简体中文偏好，保存在最近项目记录旁的 `language.txt` 中。Windows 启动脚本首次默认中文。直接启动 `mOne.exe` 时，若未设置偏好，会根据 Windows 显示语言选择中文或英文。手动设置的环境变量 `FON_LANG` 会在启动时优先使用，不会改写已保存的偏好。
 
 先选一个小的练习项目。它需要有至少一次 Git 提交，且 `git status` 没有待提交的改动。先在解压目录打开 PowerShell，记住程序位置。
 
 ```powershell
-$fon = (Resolve-Path .\fon.exe).Path
+$mOne = (Resolve-Path .\mOne.exe).Path
 ```
 
 用 `cd` 进入练习项目根目录，再执行下面两行。
 
 ```powershell
-& $fon new A
-& $fon path A
+& $mOne new A
+& $mOne path A
 ```
 
-打开输出的文件夹，手动修改一个文件并保存。也可以用 `& $fon agent A codex` 在副本中自动存档并启动已经安装的 Codex。普通的 `fon run` 命令不会自动存档。请让程序结束写入，退出会话后再继续。
+打开输出的文件夹，手动修改一个文件并保存。也可以用 `& $mOne agent A codex` 在副本中自动存档并启动已经安装的 Codex。普通的 `mOne run` 命令不会自动存档。请让程序结束写入，退出会话后再继续。
 
 ```powershell
-& $fon fork A B
-& $fon list
+& $mOne fork A B
+& $mOne list
 ```
 
 B 已带上 A 的改动。打开 B 的目录，试另一种修改。回到原项目根目录比较两个方案。
 
 ```powershell
-& $fon compare A B
-& $fon diff A B
-& $fon diff B
-& $fon apply B --check
+& $mOne compare A B
+& $mOne diff A B
+& $mOne diff B
+& $mOne apply B --check
 ```
 
-- `compare` 列出相对起点的改动量。对 Rust 项目，可用 `& $fon compare A B -- cargo test` 依次测试两份副本。检查失败也会继续测试下一份。
+- `compare` 列出相对起点的改动量。对 Rust 项目，可用 `& $mOne compare A B -- cargo test` 依次测试两份副本。检查失败也会继续测试下一份。
 - `diff A B` 只看从 A 到 B 有哪些变化。**`diff B` 才是写回前要检查的全部改动**。同时检查测试本身有没有被修改。
-- `apply B --check` 只检查。决定采用 B 后，执行 `& $fon apply B`，再用 `git status` 看新增文件，用 `git diff` 看原文件的改动。Fon 不自动暂存或提交。
-- 原项目出现待提交改动或切换了提交，Fon 会停止写回。检查和写入分两步进行，请勿同时编辑。
-- `& $fon discard A` 会把 A 移到 `.fon/archive`，仍占用磁盘。当前副本保存在 `.fon/tasks/名称/work`。请勿提交 `.fon`，清理被 Git 忽略的文件前先备份。
+- `apply B --check` 只检查。决定采用 B 后，执行 `& $mOne apply B`，再用 `git status` 看新增文件，用 `git diff` 看原文件的改动。mOne 不自动暂存或提交。
+- 原项目出现待提交改动或切换了提交，mOne 会停止写回。检查和写入分两步进行，请勿同时编辑。
+- `& $mOne discard A` 会把 A 移到 `.fon/archive`，仍占用磁盘。当前副本保存在 `.fon/tasks/名称/work`。请勿提交 `.fon`，清理被 Git 忽略的文件前先备份。
 
 ## 当前限制
 
@@ -242,7 +248,7 @@ B 已带上 A 的改动。打开 B 的目录，试另一种修改。回到原项
 
 使用 Git 引擎时建议选择普通 Git 项目。子模块、嵌套仓库、Git LFS 和稀疏检出不在支持范围。请保持起点不变，避免在同一份副本里并发写入。
 
-要接入自己的 Harness，可以用 `fon list --json` 和 `fon compare --json A B -- cargo test`。字段和退出码见[英文说明](README.md#for-harness-authors)。
+要接入自己的 Harness，可以用 `mOne list --json` 和 `mOne compare --json A B -- cargo test`。字段和退出码见[英文说明](README.md#for-harness-authors)。
 
 ## 读第一段 Rust 代码
 

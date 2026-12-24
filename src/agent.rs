@@ -67,7 +67,7 @@ pub fn isolated_codex() -> Option<PathBuf> {
         let tools = env::current_exe().ok()?.with_file_name("linux");
         let system = PathBuf::from(env::var_os("SystemRoot")?).join("System32/wsl.exe");
         if !system.is_file()
-            || ["fon", "bwrap", "codex", "rg"]
+            || ["mOne", "bwrap", "codex", "rg"]
                 .iter()
                 .any(|name| !tools.join(name).is_file())
         {

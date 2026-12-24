@@ -1,5 +1,5 @@
 //! Studio can start from files on disk without committing, staging or
-//! initializing the user's project. Only Fon owns the repository in .fon/bases.
+//! initializing the user's project. Only mOne owns the repository in .fon/bases.
 use crate::{Result, Task, directory, git, protection, tr, workspace};
 use std::{
     fs,
@@ -68,17 +68,17 @@ impl Start {
         // Timestamps live on the task, never in this content identifier.
         let id = git::output(
             git::command(&repo)
-                .env("GIT_AUTHOR_NAME", "Fon")
-                .env("GIT_COMMITTER_NAME", "Fon")
-                .env("GIT_AUTHOR_EMAIL", "snapshot@fon.invalid")
-                .env("GIT_COMMITTER_EMAIL", "snapshot@fon.invalid")
+                .env("GIT_AUTHOR_NAME", "mOne")
+                .env("GIT_COMMITTER_NAME", "mOne")
+                .env("GIT_AUTHOR_EMAIL", "snapshot@mOne.invalid")
+                .env("GIT_COMMITTER_EMAIL", "snapshot@mOne.invalid")
                 .env("GIT_AUTHOR_DATE", "2000-01-01T00:00:00Z")
                 .env("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z")
                 .args([
                     "commit-tree",
                     &tree,
                     "-m",
-                    &format!("Fon local snapshot {origin}"),
+                    &format!("mOne local snapshot {origin}"),
                 ]),
         )?;
         Ok(Self {
@@ -195,7 +195,7 @@ pub fn create_folder(parent: &Path, name: &str) -> Result<PathBuf> {
 
 fn capture_tree(root: &Path, repo: &Path, git_project: bool) -> Result<String> {
     let db = repo.join(".git");
-    let index = db.join(format!("fon-snapshot-{}", std::process::id()));
+    let index = db.join(format!("mOne-snapshot-{}", std::process::id()));
     let indexed = || {
         let mut cmd = git::command(root);
         cmd.env("GIT_DIR", &db)
@@ -457,7 +457,7 @@ mod tests {
         git::output(git::command(&root).args(["init", "-q"])).unwrap();
         git::output(git::command(&root).args([
             "-c",
-            "user.name=Fon",
+            "user.name=mOne",
             "-c",
             "user.email=test@example.invalid",
             "commit",

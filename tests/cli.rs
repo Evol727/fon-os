@@ -18,7 +18,7 @@ impl Project {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!("fon test {name}-{stamp}"));
+        let root = std::env::temp_dir().join(format!("mOne test {name}-{stamp}"));
         fs::create_dir(&root).unwrap();
         let p = Self(root);
         p.git(&["init", "-q"]);
@@ -50,14 +50,14 @@ impl Project {
     fn command(&self) -> Command {
         // A cross-compiled test runner can point to its native target binary.
         let bin =
-            std::env::var_os("FON_TEST_BIN").unwrap_or_else(|| env!("CARGO_BIN_EXE_fon").into());
+            std::env::var_os("FON_TEST_BIN").unwrap_or_else(|| env!("CARGO_BIN_EXE_mOne").into());
         let mut cmd = Command::new(bin);
         cmd.current_dir(&self.0)
             .env_remove("FON_SANDBOX")
             .env_remove("FON_TIMEOUT_SECS");
         cmd
     }
-    fn fon(&self, args: &[&str]) -> Output {
+    fn cli(&self, args: &[&str]) -> Output {
         self.command().args(args).output().unwrap()
     }
     fn work(&self, name: &str) -> PathBuf {
@@ -129,7 +129,7 @@ fn language_persists_across_launches_and_overrides_do_not_erase_it() {
     let state = p.0.join("user settings");
     let launch = |args: &[&str], lang: &str| {
         let bin =
-            std::env::var_os("FON_TEST_BIN").unwrap_or_else(|| env!("CARGO_BIN_EXE_fon").into());
+            std::env::var_os("FON_TEST_BIN").unwrap_or_else(|| env!("CARGO_BIN_EXE_mOne").into());
         Command::new(bin)
             .current_dir(&p.0)
             .env("FON_STATE_DIR", &state)
@@ -159,13 +159,13 @@ fn language_persists_across_launches_and_overrides_do_not_erase_it() {
 fn fork_carries_changes_and_apply_leaves_index_alone() {
     let p = Project::new("fork");
     fs::write(p.0.join("key.private"), "example").unwrap();
-    ok(p.fon(&["new", "A"]));
+    ok(p.cli(&["new", "A"]));
     let a = p.work("A");
     assert!(!a.join("key.private").exists());
     fs::write(a.join("note.txt"), "first\n").unwrap();
     fs::write(a.join("a.bin"), [0, 1, 255]).unwrap();
     fs::write(a.join("local.private"), "ignored").unwrap();
-    ok(p.fon(&["fork", "A", "B"]));
+    ok(p.cli(&["fork", "A", "B"]));
     let b = p.work("B");
     assert!(!b.join("local.private").exists());
     assert_eq!(
@@ -173,10 +173,10 @@ fn fork_carries_changes_and_apply_leaves_index_alone() {
         "first"
     );
     fs::remove_file(b.join("note.txt")).unwrap();
-    assert!(ok(p.fon(&["diff", "B"])).contains("deleted file"));
-    ok(p.fon(&["apply", "B", "--check"]));
+    assert!(ok(p.cli(&["diff", "B"])).contains("deleted file"));
+    ok(p.cli(&["apply", "B", "--check"]));
     assert!(p.0.join("note.txt").exists());
-    ok(p.fon(&["apply", "B"]));
+    ok(p.cli(&["apply", "B"]));
     assert!(!p.0.join("note.txt").exists());
     assert_eq!(fs::read(p.0.join("a.bin")).unwrap(), [0, 1, 255]);
     assert_eq!(
@@ -189,27 +189,27 @@ fn fork_carries_changes_and_apply_leaves_index_alone() {
 #[test]
 fn protects_dirty_and_advanced_original() {
     let p = Project::new("protect");
-    ok(p.fon(&["new", "A"]));
+    ok(p.cli(&["new", "A"]));
     fs::write(p.work("A").join("note.txt"), "agent").unwrap();
     fs::write(p.0.join("note.txt"), "user").unwrap();
-    assert!(!p.fon(&["apply", "A"]).status.success());
-    assert!(!p.fon(&["new", "B"]).status.success());
+    assert!(!p.cli(&["apply", "A"]).status.success());
+    assert!(!p.cli(&["new", "B"]).status.success());
     p.commit();
-    assert!(!p.fon(&["apply", "A"]).status.success());
+    assert!(!p.cli(&["apply", "A"]).status.success());
     assert_eq!(fs::read_to_string(p.0.join("note.txt")).unwrap(), "user");
 }
 
 #[test]
 fn run_uses_copy_and_archive_keeps_files() {
     let p = Project::new("run");
-    ok(p.fon(&["new", "A"]));
-    assert!(!p.fon(&["new", "A"]).status.success());
-    assert!(ok(p.fon(&["list"])).contains("A"));
-    ok(p.fon(&["run", "A", "--", "git", "rm", "note.txt"]));
+    ok(p.cli(&["new", "A"]));
+    assert!(!p.cli(&["new", "A"]).status.success());
+    assert!(ok(p.cli(&["list"])).contains("A"));
+    ok(p.cli(&["run", "A", "--", "git", "rm", "note.txt"]));
     assert!(p.0.join("note.txt").exists());
     assert!(!p.work("A").join("note.txt").exists());
     assert_ne!(
-        p.fon(&[
+        p.cli(&[
             "run",
             "A",
             "--",
@@ -222,7 +222,7 @@ fn run_uses_copy_and_archive_keeps_files() {
         .code(),
         Some(0)
     );
-    ok(p.fon(&["discard", "A"]));
+    ok(p.cli(&["discard", "A"]));
     assert!(!p.work("A").exists());
     let dest = fs::read_dir(p.0.join(".fon/archive"))
         .unwrap()
@@ -239,7 +239,7 @@ fn invalid_names_never_create_storage() {
     for name in [
         "..", "../bad", "a/b", "C:\\", "", ".git", "CoN", "LPT1", "--json",
     ] {
-        assert!(!p.fon(&["new", name]).status.success());
+        assert!(!p.cli(&["new", name]).status.success());
     }
     assert!(!p.0.join(".fon").exists());
 }
@@ -248,19 +248,19 @@ fn invalid_names_never_create_storage() {
 fn refuses_to_overwrite_existing_directory() {
     let p = Project::new("reserved");
     fs::create_dir(p.0.join(".fon")).unwrap();
-    assert!(!p.fon(&["new", "A"]).status.success());
+    assert!(!p.cli(&["new", "A"]).status.success());
     assert!(!p.0.join(".fon/.gitignore").exists());
 }
 
 #[test]
 fn compare_reports_both_results_and_diff_is_directional() {
     let p = Project::new("compare");
-    ok(p.fon(&["new", "A"]));
+    ok(p.cli(&["new", "A"]));
     fs::write(p.work("A").join("note.txt"), "alpha\n").unwrap();
-    ok(p.fon(&["fork", "A", "B"]));
+    ok(p.cli(&["fork", "A", "B"]));
     fs::write(p.work("B").join("note.txt"), "bravo\n").unwrap();
     fs::write(p.work("B").join("extra.bin"), [0, 1, 2, 3]).unwrap();
-    let out = p.fon(&[
+    let out = p.cli(&[
         "compare", "--json", "A", "B", "--", "git", "grep", "bravo", "--", "note.txt",
     ]);
     assert_eq!(out.status.code(), Some(1));
@@ -268,10 +268,10 @@ fn compare_reports_both_results_and_diff_is_directional() {
     let json = String::from_utf8(out.stdout).unwrap();
     let expected = r#"{"base":"BASE","results":[{"name":"A","files":1,"added":1,"removed":1,"exit_code":1},{"name":"B","files":2,"added":1,"removed":1,"exit_code":0}]}"#;
     assert_eq!(json.trim(), expected.replace("BASE", base.trim()));
-    let diff = ok(p.fon(&["diff", "A", "B"]));
+    let diff = ok(p.cli(&["diff", "A", "B"]));
     assert!(diff.contains("-alpha\n+bravo"), "{diff}");
     assert!(!diff.contains("-original"));
-    assert!(ok(p.fon(&["diff", "B", "A"])).contains("-bravo\n+alpha"));
+    assert!(ok(p.cli(&["diff", "B", "A"])).contains("-bravo\n+alpha"));
     for (lang, verdict) in [("zh", "通过"), ("en", "PASS")] {
         let comparison = ok(p
             .command()
@@ -281,7 +281,7 @@ fn compare_reports_both_results_and_diff_is_directional() {
             .unwrap());
         assert_eq!(comparison.matches(verdict).count(), 2, "{comparison}");
     }
-    assert!(ok(p.fon(&["compare", "--json", "A", "B"])).contains(r#""exit_code":null"#));
+    assert!(ok(p.cli(&["compare", "--json", "A", "B"])).contains(r#""exit_code":null"#));
     assert_eq!(
         fs::read_to_string(p.0.join("note.txt")).unwrap().trim(),
         "original"
@@ -291,69 +291,69 @@ fn compare_reports_both_results_and_diff_is_directional() {
 #[test]
 fn list_and_path_locate_workspaces() {
     let p = Project::new("list");
-    assert_eq!(ok(p.fon(&["list", "--json"])).trim(), "[]");
-    ok(p.fon(&["new", "try-1"]));
-    let json = ok(p.fon(&["list", "--json"]));
+    assert_eq!(ok(p.cli(&["list", "--json"])).trim(), "[]");
+    ok(p.cli(&["new", "try-1"]));
+    let json = ok(p.cli(&["list", "--json"]));
     let base = p.git(&["rev-parse", "HEAD"]);
     assert_eq!(
         json.trim(),
         r#"[{"name":"try-1","base":"BASE","path":".fon/tasks/try-1/work"}]"#
             .replace("BASE", base.trim())
     );
-    let path = ok(p.fon(&["path", "try-1"]));
+    let path = ok(p.cli(&["path", "try-1"]));
     assert_eq!(
         fs::canonicalize(path.trim()).unwrap(),
         p.work("try-1").canonicalize().unwrap()
     );
-    assert!(!p.fon(&["path", "missing"]).status.success());
+    assert!(!p.cli(&["path", "missing"]).status.success());
 }
 
 #[test]
 fn compare_validates_all_names_before_running_checks() {
     let p = Project::new("check");
-    ok(p.fon(&["new", "A"]));
+    ok(p.cli(&["new", "A"]));
     assert!(
-        !p.fon(&["compare", "A", "missing", "--", "git", "rm", "note.txt"])
+        !p.cli(&["compare", "A", "missing", "--", "git", "rm", "note.txt"])
             .status
             .success()
     );
     assert!(p.work("A").join("note.txt").exists());
-    assert!(!p.fon(&["compare", "A", "A", "--"]).status.success());
+    assert!(!p.cli(&["compare", "A", "A", "--"]).status.success());
 }
 
 #[test]
 fn rejects_mixed_bases_and_reserved_changes() {
     let p = Project::new("reserved-change");
-    ok(p.fon(&["new", "A"]));
+    ok(p.cli(&["new", "A"]));
     fs::write(p.0.join("note.txt"), "later\n").unwrap();
     p.commit();
-    ok(p.fon(&["new", "B"]));
-    assert!(!p.fon(&["fork", "A", "C"]).status.success());
-    assert!(!p.fon(&["diff", "A", "B"]).status.success());
-    assert!(!p.fon(&["compare", "A", "B"]).status.success());
+    ok(p.cli(&["new", "B"]));
+    assert!(!p.cli(&["fork", "A", "C"]).status.success());
+    assert!(!p.cli(&["diff", "A", "B"]).status.success());
+    assert!(!p.cli(&["compare", "A", "B"]).status.success());
     let reserved = p.work("B").join(".FoN");
     fs::create_dir(&reserved).unwrap();
     fs::write(reserved.join("unexpected.txt"), "do not transfer").unwrap();
-    assert!(!p.fon(&["apply", "B"]).status.success());
+    assert!(!p.cli(&["apply", "B"]).status.success());
     assert!(!p.0.join(".fon/unexpected.txt").exists());
 }
 
 #[test]
 fn preserves_staged_edits_and_takes_latest_content() {
     let p = Project::new("staged");
-    ok(p.fon(&["new", "A"]));
+    ok(p.cli(&["new", "A"]));
     let path = p.work("A").join("note.txt");
     fs::write(&path, "staged\n").unwrap();
-    ok(p.fon(&["run", "A", "--", "git", "add", "note.txt"]));
+    ok(p.cli(&["run", "A", "--", "git", "add", "note.txt"]));
     fs::write(&path, "latest\n").unwrap();
-    assert!(ok(p.fon(&["diff", "A"])).contains("+latest"));
-    ok(p.fon(&["apply", "A"]));
+    assert!(ok(p.cli(&["diff", "A"])).contains("+latest"));
+    ok(p.cli(&["apply", "A"]));
     assert_eq!(
         fs::read_to_string(p.0.join("note.txt")).unwrap().trim(),
         "latest"
     );
     assert_eq!(
-        ok(p.fon(&["run", "A", "--", "git", "show", ":note.txt"])).trim(),
+        ok(p.cli(&["run", "A", "--", "git", "show", ":note.txt"])).trim(),
         "staged"
     );
     assert!(p.git(&["diff", "--cached"]).is_empty());
@@ -364,11 +364,11 @@ fn ignored_local_file_is_not_overwritten() {
     let p = Project::new("collision");
     let key = p.0.join("key.private");
     fs::write(&key, "original").unwrap();
-    ok(p.fon(&["new", "A"]));
+    ok(p.cli(&["new", "A"]));
     fs::write(p.work("A").join(".gitignore"), "").unwrap();
     fs::write(p.work("A").join("key.private"), "replacement").unwrap();
-    assert!(!p.fon(&["apply", "A", "--check"]).status.success());
-    assert!(!p.fon(&["apply", "A"]).status.success());
+    assert!(!p.cli(&["apply", "A", "--check"]).status.success());
+    assert!(!p.cli(&["apply", "A"]).status.success());
     assert_eq!(fs::read_to_string(key).unwrap(), "original");
     assert_eq!(
         fs::read_to_string(p.0.join(".gitignore")).unwrap().trim(),
@@ -386,7 +386,7 @@ fn demo_runs_real_checks_outside_the_callers_project() {
         .output()
         .unwrap());
     assert!(demo.contains("FAIL (1)") && demo.contains("PASS"), "{demo}");
-    assert!(demo.trim_end().ends_with("name=Fon\ndebug=false"));
+    assert!(demo.trim_end().ends_with("name=mOne\ndebug=false"));
     let zh = ok(p
         .command()
         .env("FON_LANG", "zh")
@@ -414,28 +414,28 @@ fn demo_runs_real_checks_outside_the_callers_project() {
 #[test]
 fn save_game_restores_exact_files_after_archive_and_new_commits() {
     let p = Project::new("saves");
-    ok(p.fon(&["new", "A"]));
+    ok(p.cli(&["new", "A"]));
     let a = p.work("A");
     fs::write(a.join("note.txt"), "working\n").unwrap();
-    ok(p.fon(&["run", "A", "--", "git", "add", "note.txt"]));
+    ok(p.cli(&["run", "A", "--", "git", "add", "note.txt"]));
     fs::write(a.join("note.txt"), "latest\n").unwrap();
     fs::write(a.join("new.bin"), [0, 1, 0, 255]).unwrap();
     fs::write(a.join("token.private"), "ignored").unwrap();
-    let first = ok(p.fon(&["save", "A", "登录完成 v1"]));
+    let first = ok(p.cli(&["save", "A", "登录完成 v1"]));
     assert!(first.contains("登录完成 v1"));
     fs::write(a.join("note.txt"), "oops\n").unwrap();
-    assert!(!p.fon(&["load", "登录完成 v1", "A"]).status.success());
+    assert!(!p.cli(&["load", "登录完成 v1", "A"]).status.success());
     assert_eq!(fs::read_to_string(a.join("note.txt")).unwrap(), "oops\n");
     assert_eq!(
-        ok(p.fon(&["run", "A", "--", "git", "show", ":note.txt"])).trim(),
+        ok(p.cli(&["run", "A", "--", "git", "show", ":note.txt"])).trim(),
         "working"
     );
-    ok(p.fon(&["discard", "A"]));
+    ok(p.cli(&["discard", "A"]));
     fs::write(p.0.join("note.txt"), "next\n").unwrap();
     p.commit();
     fs::write(p.0.join("note.txt"), "not committed\n").unwrap();
-    assert!(ok(p.fon(&["saves"])).contains("登录完成 v1"));
-    ok(p.fon(&["load", "登录完成 v1", "B"]));
+    assert!(ok(p.cli(&["saves"])).contains("登录完成 v1"));
+    ok(p.cli(&["load", "登录完成 v1", "B"]));
     assert_eq!(
         fs::read_to_string(p.work("B").join("note.txt"))
             .unwrap()
@@ -447,7 +447,7 @@ fn save_game_restores_exact_files_after_archive_and_new_commits() {
         [0, 1, 0, 255]
     );
     assert!(!p.work("B").join("token.private").exists());
-    assert!(!p.fon(&["apply", "B"]).status.success());
+    assert!(!p.cli(&["apply", "B"]).status.success());
     assert_eq!(
         fs::read_to_string(p.0.join("note.txt")).unwrap(),
         "not committed\n"
@@ -457,25 +457,25 @@ fn save_game_restores_exact_files_after_archive_and_new_commits() {
 #[test]
 fn repeated_save_titles_keep_both_versions_and_verify_integrity() {
     let p = Project::new("save-ids");
-    ok(p.fon(&["new", "A"]));
-    assert!(!p.fon(&["save", "A", "   "]).status.success());
-    let s = ok(p.fon(&["save", "A", "start"]));
+    ok(p.cli(&["new", "A"]));
+    assert!(!p.cli(&["save", "A", "   "]).status.success());
+    let s = ok(p.cli(&["save", "A", "start"]));
     let first = s.split_whitespace().next().unwrap();
     fs::remove_file(p.work("A").join("note.txt")).unwrap();
-    let s = ok(p.fon(&["save", "A", "start"]));
+    let s = ok(p.cli(&["save", "A", "start"]));
     let second = s.split_whitespace().next().unwrap();
     assert_ne!(first, second);
-    assert!(!p.fon(&["load", "start", "B"]).status.success());
-    ok(p.fon(&["load", first, "B"]));
+    assert!(!p.cli(&["load", "start", "B"]).status.success());
+    ok(p.cli(&["load", first, "B"]));
     assert!(p.work("B").join("note.txt").exists());
-    ok(p.fon(&["load", second, "C"]));
+    ok(p.cli(&["load", second, "C"]));
     assert!(!p.work("C").join("note.txt").exists());
     fs::write(
         p.0.join(".fon/saves").join(second).join("changes.patch"),
         "",
     )
     .unwrap();
-    assert!(!p.fon(&["load", second, "D"]).status.success());
+    assert!(!p.cli(&["load", second, "D"]).status.success());
     assert!(!p.work("D").exists());
     assert!(p.git(&["status", "--porcelain"]).is_empty());
 }
@@ -483,16 +483,16 @@ fn repeated_save_titles_keep_both_versions_and_verify_integrity() {
 #[test]
 fn assistant_command_runs_inside_copy_and_can_recover_from_auto_save() {
     let p = Project::new("agent");
-    ok(p.fon(&["new", "A"]));
-    assert!(!p.fon(&["agent", "A", "./fake"]).status.success());
+    ok(p.cli(&["new", "A"]));
+    assert!(!p.cli(&["agent", "A", "./fake"]).status.success());
     assert!(!p.0.join(".fon/saves").exists());
     fs::write(p.work("A").join("note.txt"), "before agent\n").unwrap();
-    ok(p.fon(&["agent", "A", "git", "--", "mv", "note.txt", "result.txt"]));
+    ok(p.cli(&["agent", "A", "git", "--", "mv", "note.txt", "result.txt"]));
     assert!(p.work("A").join("result.txt").exists());
     assert!(p.0.join("note.txt").exists());
-    let list = ok(p.fon(&["saves"]));
+    let list = ok(p.cli(&["saves"]));
     let id = list.split_whitespace().next().unwrap();
-    ok(p.fon(&["load", id, "B"]));
+    ok(p.cli(&["load", id, "B"]));
     assert_eq!(
         fs::read_to_string(p.work("B").join("note.txt"))
             .unwrap()
@@ -501,11 +501,11 @@ fn assistant_command_runs_inside_copy_and_can_recover_from_auto_save() {
     );
     assert!(!p.work("B").join("result.txt").exists());
     assert!(
-        !p.fon(&["agent", "A", "git", "--", "unknown-command"])
+        !p.cli(&["agent", "A", "git", "--", "unknown-command"])
             .status
             .success()
     );
-    assert_eq!(ok(p.fon(&["saves"])).lines().count(), 2);
+    assert_eq!(ok(p.cli(&["saves"])).lines().count(), 2);
 }
 
 #[test]
@@ -539,7 +539,7 @@ fn distinguishes_an_empty_repository_from_git_access_errors() {
 #[test]
 fn unable_to_save_blocks_the_assistant_before_it_can_edit() {
     let p = Project::new("blocked save");
-    ok(p.fon(&["new", "A"]));
+    ok(p.cli(&["new", "A"]));
     fs::write(p.0.join(".fon/saves"), "blocked").unwrap();
     for (lang, expected) in [("en", "Assistant not started"), ("zh", "未启动助手")] {
         let out = p
@@ -565,12 +565,12 @@ fn unable_to_save_blocks_the_assistant_before_it_can_edit() {
 #[test]
 fn timeline_distinguishes_titles_and_remains_compatible_with_legacy_saves() {
     let p = Project::new("timeline");
-    ok(p.fon(&["new", "A"]));
-    let old = ok(p.fon(&["save", "A", "启动前 git"]));
+    ok(p.cli(&["new", "A"]));
+    let old = ok(p.cli(&["save", "A", "启动前 git"]));
     let id = old.split_whitespace().next().unwrap();
     fs::remove_file(p.0.join(".fon/saves").join(id).join("reason")).unwrap();
-    ok(p.fon(&["save", "A", "Before git"]));
-    ok(p.fon(&["agent", "A", "git", "--", "mv", "note.txt", "result.txt"]));
+    ok(p.cli(&["save", "A", "Before git"]));
+    ok(p.cli(&["agent", "A", "git", "--", "mv", "note.txt", "result.txt"]));
     for (lang, labels) in [
         (
             "en",
@@ -601,7 +601,7 @@ fn timeline_distinguishes_titles_and_remains_compatible_with_legacy_saves() {
             );
         }
     }
-    ok(p.fon(&["load", id, "B"]));
+    ok(p.cli(&["load", id, "B"]));
     assert!(p.work("B").join("note.txt").is_file());
     assert!(p.work("A").join("result.txt").is_file());
     assert!(p.git(&["status", "--porcelain"]).is_empty());
@@ -610,7 +610,7 @@ fn timeline_distinguishes_titles_and_remains_compatible_with_legacy_saves() {
 #[test]
 fn sandbox_invalid_setting_or_unavailable_program_fails_closed() {
     let p = Project::new("sandbox-closed");
-    ok(p.fon(&["new", "A"]));
+    ok(p.cli(&["new", "A"]));
     let out = p
         .command()
         .env("FON_SANDBOX", "typo")
@@ -620,7 +620,7 @@ fn sandbox_invalid_setting_or_unavailable_program_fails_closed() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("FON_SANDBOX"));
     assert!(p.work("A").join("note.txt").exists());
-    let out = p.fon(&["--sandbox", "run", "A", "--", "fon-missing-tool-123"]);
+    let out = p.cli(&["--sandbox", "run", "A", "--", "mOne-missing-tool-123"]);
     assert!(!out.status.success());
     assert_no_scratch(&p);
 }
@@ -658,7 +658,7 @@ fn script<'a>(windows: &'a str, linux: &'a str) -> Vec<&'a str> {
 #[test]
 fn connector_key_stays_out_of_project_and_agent_environments() {
     let p = Project::new("connector credential");
-    ok(p.fon(&["new", "A"]));
+    ok(p.cli(&["new", "A"]));
     let probe = script(
         "if ($env:FON_OPENAI_API_KEY) {exit 23}",
         "test -z \"$FON_OPENAI_API_KEY\"",
@@ -681,14 +681,14 @@ fn relay_is_scoped_ordered_and_survives_only_the_correct_workspace() {
     let p = Project::new("relay");
     let other = Project::new("other");
     for project in [&p, &other] {
-        ok(project.fon(&["new", "A"]));
-        ok(project.fon(&["new", "B"]));
+        ok(project.cli(&["new", "A"]));
+        ok(project.cli(&["new", "B"]));
     }
-    ok(p.fon(&["new", "C"]));
+    ok(p.cli(&["new", "C"]));
     let payload = r#"提示 "quote" \path $(touch EXECUTED) & echo 1 > EXECUTED"#;
-    assert_eq!(ok(p.fon(&["send", "A", "B", payload])).trim(), "1");
-    ok(p.fon(&["share", "A", "price", "old"]));
-    ok(p.fon(&["share", "B", "price", "new"]));
+    assert_eq!(ok(p.cli(&["send", "A", "B", payload])).trim(), "1");
+    ok(p.cli(&["share", "A", "price", "old"]));
+    ok(p.cli(&["share", "B", "price", "new"]));
     let nested = p.work("A").join("nested");
     fs::create_dir(&nested).unwrap();
     ok(p.command()
@@ -705,18 +705,18 @@ fn relay_is_scoped_ordered_and_survives_only_the_correct_workspace() {
             .status
             .success()
     );
-    let all = ok(p.fon(&["context", "B"]));
+    let all = ok(p.cli(&["context", "B"]));
     assert!(
         all.contains(r#""seq":1,"from":"A""#) && all.contains(r#"\"quote\" \\path"#),
         "{all}"
     );
     assert!(all.contains(r#""price":{"seq":3,"from":"B""#) && !all.contains("\"old\""));
     assert!(all.find("quote").unwrap() < all.find("follow-up").unwrap());
-    let after = ok(p.fon(&["context", "B", "--after", "1"]));
+    let after = ok(p.cli(&["context", "B", "--after", "1"]));
     assert!(!after.contains("quote") && after.contains("follow-up") && after.contains("new"));
-    let third = ok(p.fon(&["context", "C"]));
+    let third = ok(p.cli(&["context", "C"]));
     assert!(third.contains(r#""messages":[]"#) && third.contains("price"));
-    let foreign = ok(other.fon(&["context", "B"]));
+    let foreign = ok(other.cli(&["context", "B"]));
     assert!(!foreign.contains("price") && !foreign.contains("follow-up"));
     assert_ne!(foreign.split('"').nth(5), all.split('"').nth(5));
     let output = ok(p
@@ -740,9 +740,9 @@ fn relay_is_scoped_ordered_and_survives_only_the_correct_workspace() {
         ))
         .output()
         .unwrap());
-    ok(p.fon(&["discard", "B"]));
-    ok(p.fon(&["new", "B"]));
-    let replaced = ok(p.fon(&["context", "B"]));
+    ok(p.cli(&["discard", "B"]));
+    ok(p.cli(&["new", "B"]));
+    let replaced = ok(p.cli(&["context", "B"]));
     assert!(replaced.contains(r#""messages":[]"#) && replaced.contains("price"));
     assert!(!p.work("B").join("EXECUTED").exists());
     assert!(p.git(&["status", "--porcelain"]).is_empty());
@@ -752,7 +752,7 @@ fn relay_is_scoped_ordered_and_survives_only_the_correct_workspace() {
 fn relay_concurrent_writers_never_replace_records() {
     let p = Project::new("parallel relay");
     for name in ["A", "B", "C"] {
-        ok(p.fon(&["new", name]));
+        ok(p.cli(&["new", name]));
     }
     let children = (0..16)
         .map(|i| {
@@ -776,7 +776,7 @@ fn relay_concurrent_writers_never_replace_records() {
         .collect::<Vec<_>>();
     seqs.sort_unstable();
     assert_eq!(seqs, (1..=16).collect::<Vec<_>>());
-    let result = ok(p.fon(&["context", "B"]));
+    let result = ok(p.cli(&["context", "B"]));
     let mut previous = 0;
     for n in 1..=16 {
         let offset = result.find(&format!("\"seq\":{n},")).unwrap();
@@ -790,7 +790,7 @@ fn relay_concurrent_writers_never_replace_records() {
 fn relay_rejects_unsafe_input_and_limits_launch_snapshot() {
     let p = Project::new("relay validation");
     for name in ["A", "B"] {
-        ok(p.fon(&["new", name]));
+        ok(p.cli(&["new", name]));
     }
     for args in [
         ["send", "A", "../B", "escape"],
@@ -804,13 +804,13 @@ fn relay_rejects_unsafe_input_and_limits_launch_snapshot() {
         ["share", "A", "x", "-----BEGIN RSA PRIVATE KEY-----"],
         ["send", "A", "B", &"x".repeat(2049)],
     ] {
-        let output = p.fon(&args);
+        let output = p.cli(&args);
         assert!(!output.status.success(), "{args:?}");
         assert!(!String::from_utf8_lossy(&output.stderr).contains("test-value"));
     }
-    assert!(ok(p.fon(&["context", "B"])).contains(r#""cursor":0"#));
+    assert!(ok(p.cli(&["context", "B"])).contains(r#""cursor":0"#));
     for i in 0..8 {
-        ok(p.fon(&["send", "A", "B", &format!("item-{i}-{}", "a".repeat(2000))]));
+        ok(p.cli(&["send", "A", "B", &format!("item-{i}-{}", "a".repeat(2000))]));
     }
     let mut cmd = p.command();
     let out = ok(cmd
@@ -827,16 +827,16 @@ fn relay_rejects_unsafe_input_and_limits_launch_snapshot() {
             && out.contains("item-7-")
             && !out.contains("item-0-")
     );
-    let full = ok(p.fon(&["context", "B"]));
+    let full = ok(p.cli(&["context", "B"]));
     assert!(full.contains("item-0-") && full.contains("item-7-"));
     fs::write(p.0.join(".fon/relay/1/data"), "broken").unwrap();
-    assert!(!p.fon(&["context", "B"]).status.success());
+    assert!(!p.cli(&["context", "B"]).status.success());
 }
 
 fn agent_handoff(sandbox: bool) {
     let p = Project::new("agent relay");
     for name in ["A", "B"] {
-        ok(p.fon(&["new", name]));
+        ok(p.cli(&["new", name]));
     }
     let execute = |name: &str, win: &str, linux: &str| {
         let mut cmd = p.command();
@@ -897,7 +897,7 @@ fn agent_handoff(sandbox: bool) {
     assert!(!p.work("B").join("only-A.txt").exists());
     assert!(p.work("A").join("only-A.txt").is_file());
     for name in ["A", "B"] {
-        let data = ok(p.fon(&["context", name]));
+        let data = ok(p.cli(&["context", name]));
         assert!(data.contains(r#""cursor":3"#), "{data}");
         assert_eq!(data.contains("applied"), name == "A");
         for leak in [
@@ -909,7 +909,7 @@ fn agent_handoff(sandbox: bool) {
         ] {
             assert!(!data.contains(leak), "{data}");
         }
-        assert!(!ok(p.fon(&["diff", name])).contains(".fon-out-"));
+        assert!(!ok(p.cli(&["diff", name])).contains(".fon-out-"));
     }
     assert!(p.git(&["status", "--porcelain"]).is_empty());
 }
@@ -929,29 +929,29 @@ fn sandbox_relay_handoff_uses_only_explicit_messages() {
 #[ignore = "needs Windows AppContainer or Linux bubblewrap with user namespaces"]
 fn sandbox_relay_timeout_does_not_publish() {
     let p = Project::new("relay timeout");
-    ok(p.fon(&["new", "A"]));
+    ok(p.cli(&["new", "A"]));
     let out = p.command().args(["--timeout","1","run","A","--"]).args(script(
         "[IO.File]::WriteAllText($env:FON_OUTBOX,'share result early'); [Threading.Thread]::Sleep(15000)",
         r#"echo 'share result early' > "$FON_OUTBOX"; sleep 15"#)).output().unwrap();
     assert_eq!(out.status.code(), Some(124), "{out:?}");
-    assert!(ok(p.fon(&["context", "A"])).contains(r#""cursor":0"#));
+    assert!(ok(p.cli(&["context", "A"])).contains(r#""cursor":0"#));
 }
 
 #[test]
 fn relay_rejects_linked_records() {
     let p = Project::new("relay links");
-    ok(p.fon(&["new", "A"]));
-    ok(p.fon(&["share", "A", "answer", "42"]));
+    ok(p.cli(&["new", "A"]));
+    ok(p.cli(&["share", "A", "answer", "42"]));
     fs::hard_link(p.0.join(".fon/relay/1/data"), p.0.join("linked")).unwrap();
-    assert!(!p.fon(&["context", "A"]).status.success());
+    assert!(!p.cli(&["context", "A"]).status.success());
 }
 
 #[test]
 fn sandbox_rejects_invalid_limits_before_execution() {
     let p = Project::new("invalid-limit");
-    ok(p.fon(&["new", "A"]));
+    ok(p.cli(&["new", "A"]));
     for value in ["", "0", "1.5", "-1", "86401", "overflow"] {
-        let out = p.fon(&[
+        let out = p.cli(&[
             "--timeout",
             value,
             "run",
@@ -987,7 +987,7 @@ fn sandbox_protects_tracked_and_local_files_and_freezes_git_rules() {
     }
     p.git(&["add", "-f", "--", ".env", "config"]);
     p.commit();
-    ok(p.fon(&["new", "A"]));
+    ok(p.cli(&["new", "A"]));
     let work = p.work("A");
     fs::write(work.join("config/.ENV.local"), "local").unwrap();
     fs::write(work.join("local.private"), "ignored").unwrap();
@@ -1071,8 +1071,8 @@ fn sandbox_protects_tracked_and_local_files_and_freezes_git_rules() {
 #[ignore = "needs Windows AppContainer or Linux bubblewrap with user namespaces"]
 fn sandbox_timeout_discards_edits_and_continues_comparison() {
     let p = Project::new("timeout");
-    ok(p.fon(&["new", "A"]));
-    ok(p.fon(&["new", "B"]));
+    ok(p.cli(&["new", "A"]));
+    ok(p.cli(&["new", "B"]));
     let slow = script(
         "[IO.File]::WriteAllText('note.txt','bad'); [Threading.Thread]::Sleep(15000)",
         "echo bad > note.txt; sleep 15",
@@ -1109,7 +1109,7 @@ fn sandbox_timeout_discards_edits_and_continues_comparison() {
         report.contains("\"exit_code\":124") && report.contains("\"exit_code\":0"),
         "{out:?}"
     );
-    assert!(ok(p.fon(&["diff", "A"])).is_empty());
+    assert!(ok(p.cli(&["diff", "A"])).is_empty());
     assert_no_scratch(&p);
 }
 
@@ -1166,8 +1166,8 @@ fn sandbox_gitless_copy_accepts_only_safe_successful_edits() {
 #[ignore = "needs Windows AppContainer or Linux bubblewrap with user namespaces"]
 fn sandbox_isolates_files_secrets_and_network_and_imports_only_the_patch() {
     let p = Project::new("sandbox-access");
-    ok(p.fon(&["new", "A"]));
-    ok(p.fon(&["new", "B"]));
+    ok(p.cli(&["new", "A"]));
+    ok(p.cli(&["new", "B"]));
     fs::write(p.work("A").join("local.private"), "secret").unwrap();
     fs::write(p.work("A").join("edit.txt"), "pending").unwrap();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1227,8 +1227,8 @@ fn sandbox_isolates_files_secrets_and_network_and_imports_only_the_patch() {
 #[ignore = "needs Windows AppContainer or Linux bubblewrap with user namespaces"]
 fn sandbox_checks_agent_save_failure_rollback_and_reserved_paths() {
     let p = Project::new("sandbox-agent");
-    ok(p.fon(&["new", "A"]));
-    ok(p.fon(&["new", "B"]));
+    ok(p.cli(&["new", "A"]));
+    ok(p.cli(&["new", "B"]));
     let run = |args: &[&str], win: &str, linux: &str| {
         let script = script(win, linux);
         let mut cmd = p.command();
@@ -1245,7 +1245,7 @@ fn sandbox_checks_agent_save_failure_rollback_and_reserved_paths() {
         "[Console]::WriteLine($env:FON_SAVE)",
         "echo $FON_SAVE",
     ));
-    let saves = ok(p.fon(&["saves"]));
+    let saves = ok(p.cli(&["saves"]));
     assert_eq!(saves.split_whitespace().next().unwrap(), id.trim());
     let out = run(
         &["compare", "--json", "A", "B"],
@@ -1282,6 +1282,6 @@ fn sandbox_checks_agent_save_failure_rollback_and_reserved_paths() {
             .trim(),
         "original"
     );
-    assert!(ok(p.fon(&["diff", "A"])).is_empty());
+    assert!(ok(p.cli(&["diff", "A"])).is_empty());
     assert_no_scratch(&p);
 }

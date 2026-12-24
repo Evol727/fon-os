@@ -1,7 +1,7 @@
 @echo off
 setlocal
 chcp 65001 >nul
-title Fon OS
+title mOne
 cd /d "%~dp0"
 if not defined FON_DEFAULT_LANG set "FON_DEFAULT_LANG=zh"
 if exist "%~dp0.tools\cargo\bin\cargo.exe" (
@@ -9,16 +9,16 @@ if exist "%~dp0.tools\cargo\bin\cargo.exe" (
   set "CARGO_HOME=%~dp0.tools\cargo"
   set "PATH=%~dp0.tools\cargo\bin;%PATH%"
 )
-set "FON_EXE=%~dp0fon.exe"
-if exist "%FON_EXE%" goto launch
+set "MONE_EXE=%~dp0mOne.exe"
+if exist "%MONE_EXE%" goto launch
 call dev.cmd build --release --locked
 if errorlevel 1 goto error
-set "FON_EXE=%~dp0target\release\fon.exe"
+set "MONE_EXE=%~dp0target\release\mOne.exe"
 :launch
 if "%~1"=="" (
-  "%FON_EXE%" home
+  "%MONE_EXE%" home
 ) else (
-  "%FON_EXE%" home "%~1"
+  "%MONE_EXE%" home "%~1"
 )
 if not errorlevel 1 exit /b 0
 :error

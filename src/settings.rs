@@ -67,7 +67,7 @@ fn env_language(key: &str) -> Option<usize> {
 fn system_language() -> usize {
     // Explorer starts executables without a POSIX locale, and terminal
     // launchers frequently inject a neutral C.UTF-8 locale on Chinese systems.
-    locale_index(if fon_appcontainer::chinese_display_language() {
+    locale_index(if mone_appcontainer::chinese_display_language() {
         "zh"
     } else {
         "en"
@@ -163,7 +163,7 @@ pub fn choose_language(language: &Language) -> String {
         )
     } else {
         tr(
-            "Language saved. Fon will remember your choice.",
+            "Language saved. mOne will remember your choice.",
             "语言已保存，下次打开时会记住。",
         )
     }

@@ -47,7 +47,7 @@ fn read_file(path: &Path) -> Result<String> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x400 != 0 || !fon_appcontainer::single_link(path)? {
+        if meta.file_attributes() & 0x400 != 0 || !mone_appcontainer::single_link(path)? {
             return Err(invalid().into());
         }
     }
@@ -422,7 +422,7 @@ pub fn cli(cwd: &Path, args: &[&str]) -> Result<()> {
 }
 
 // One explicit result per invocation. The program supplies only the destination
-// and data. Fon binds the author to the workspace before starting the process.
+// and data. mOne binds the author to the workspace before starting the process.
 pub struct Outbox {
     endpoint: Endpoint,
     path: PathBuf,

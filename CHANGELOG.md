@@ -1,6 +1,13 @@
 # Changelog
 
-## [0.2.0](https://github.com/Evol727/fon-os/releases/tag/v0.2.0) · ChatGPT in Studio · 2026-12-23
+## [0.2.1](https://github.com/Evol727/mOne/releases/tag/v0.2.1) · mOne Studio · 2026-12-24
+
+- Fon OS is now **mOne**. Use `mOne.exe` on Windows or `mOne` on Linux. Existing settings, `FON_*` variables, saves and workspace directories remain compatible.
+- Type a request as soon as Studio opens. Match local projects by folder name, README title or keywords. Check the path before starting a turn. Tied matches require an explicit selection.
+- Keep a draft while browsing projects with Tab or reviewing pending edits. A project name alone opens the project. An empty prompt continues the last one.
+- Refresh the terminal title, bilingual interface and screenshots. The Windows executable includes a multi-size mOne icon. Compact windows keep the task editor and project choices visible.
+
+## [0.2.0](https://github.com/Evol727/mOne/releases/tag/v0.2.0) · ChatGPT in Studio · 2026-12-23
 
 - Open a project and type a task using the installed Codex CLI and ChatGPT sign-in. Windows can use the desktop CLI without WSL or an API key.
 - Review permissions before each turn. Codex manages access outside Fon's sandbox. The separate API sandbox and offline checks remain available through F7. Failed tasks never switch modes automatically.
@@ -8,7 +15,7 @@
 - Distinguish a reply with no new edits from earlier pending changes. Keep the original prompt for retries and reopen plain folders even without previous Fon metadata.
 - Test sign-in, cancellation, invalid edits, file import and writeback on Windows and Linux. Windows also passed a live single-turn ChatGPT edit on a temporary text file.
 
-## [0.1.0-alpha.9](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.9) · Folder snapshots and isolated Codex · 2026-12-22
+## [0.1.0-alpha.9](https://github.com/Evol727/mOne/releases/tag/v0.1.0-alpha.9) · Folder snapshots and isolated Codex · 2026-12-22
 
 - Use native file snapshots for ordinary folders and when Git is unavailable. Keep older Git copies and saves accessible with Git installed.
 - Run guided Codex inside bubblewrap with a fresh profile and a host-side Responses connector. Windows includes the matching Linux Fon helper for Ubuntu on WSL 2. Run `setup-codex.cmd` to fetch and verify the optional upstream tools. Shell commands have no direct network access.
@@ -22,14 +29,14 @@
 - Show UTF-8 filenames during review. Block common credential literals in Studio prompts and refuse writes to known sensitive paths.
 - Open Smart Sandbox with F10 on the task and results screens. Distinguish missing tools, offline dependencies and whitespace checks from a successful test run.
 
-## [0.1.0-alpha.7](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.7) · Guided Studio · 2026-12-21
+## [0.1.0-alpha.7](https://github.com/Evol727/mOne/releases/tag/v0.1.0-alpha.7) · Guided Studio · 2026-12-21
 
 - Open a project, describe a task, and review a Codex turn in Studio. Reuse verified chat history, request a stop, refine, restore the last automatic save, or explicitly apply reviewed edits.
 - Scale the project picker and task view to the terminal. Keep manual workspace controls under Advanced.
 - Keep the folder, selection and path draft after a failed open. Show the reason, offer a retry and point to the containing Git project when browsing subdirectories.
 - Run recognized project checks in a disposable offline sandbox. Label whitespace-only checks separately. Try two turns in the local scripted demo without an AI account.
 
-## [0.1.0-alpha.6](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.6) · Continue Your Work · 2026-12-20
+## [0.1.0-alpha.6](https://github.com/Evol727/mOne/releases/tag/v0.1.0-alpha.6) · Continue Your Work · 2026-12-20
 
 - Choose a local Codex chat in Studio. Fork from the original project, resume a specific copy or start blank. Each launch still requires a fresh approval and a successful save.
 - F2 and the language button open one picker. Confirm explicitly or cancel without losing a draft.
@@ -40,7 +47,7 @@
 - Browse manual and automatic saves by local time, source and reason. Tab in F6 selects the latest pre-edit save for the active copy. The shipping demo includes a simulated save. Earlier saves remain readable.
 - Keep text entry separate from shortcuts and show why an assistant stayed closed when automatic saving failed.
 
-## [0.1.0-alpha.5](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.5) · Workspace Collaboration · 2026-12-19
+## [0.1.0-alpha.5](https://github.com/Evol727/mOne/releases/tag/v0.1.0-alpha.5) · Workspace Collaboration · 2026-12-19
 
 - F9 opens the workspace inbox and project memory. Task commands and assistants receive a bounded JSON snapshot and can publish a single explicit result on success. Offline tools exchange data without access to the host message store.
 
@@ -48,14 +55,14 @@
 - Open `fon studio` for offline checks and an optional, separately confirmed Codex session outside Fon's sandbox. F3 locks the session offline. Existing explicit sandbox settings take precedence.
 - Use the Windows display language on first direct launch. View bilingual explanations of the shipping demo and switch to original code or logs with V.
 
-## [0.1.0-alpha.4](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.4) · Offline Sandbox · 2026-12-18
+## [0.1.0-alpha.4](https://github.com/Evol727/mOne/releases/tag/v0.1.0-alpha.4) · Offline Sandbox · 2026-12-18
 
 - Press F3 before a command, launch with `fon --sandbox home` or set `FON_SANDBOX=1` to use a temporary offline checkout. Windows uses AppContainer and a job object. Linux requires bubblewrap and user namespaces.
 - Exclude common credential paths, including tracked files, from the sandbox. Reject returned protected paths and changes to Git ignore or attribute rules. Check the workspace again before importing edits.
 - Limit each sandbox command to 300 seconds by default. Set `--timeout SECONDS` or `FON_TIMEOUT_SECS` to adjust it. A timeout discards edits and reports code 124.
 - Verify isolation, protected paths, timeouts and rollback in native Windows and Linux integration tests. Host mode remains the default for interactive and online assistants.
 
-## [0.1.0-alpha.3](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.3) · Save Point · 2026-12-18
+## [0.1.0-alpha.3](https://github.com/Evol727/mOne/releases/tag/v0.1.0-alpha.3) · Save Point · 2026-12-18
 
 - Press F2 or select **Language / 语言** on Home to switch between English and Simplified Chinese. Fon remembers the choice across launches. Use `fon lang en` or `fon lang zh` from the command line.
 - Open a trusted Git project, return to a recent folder, or try the shipping demo from `fon home`. Windows users can drop a directory onto `tui.cmd`.
@@ -64,13 +71,13 @@
 - Press T in a Rust project to run Cargo tests after confirmation. Use only trusted code. Commands still have host permissions.
 - Avoid temporary directory collisions when two demos start at the same time.
 
-## [0.1.0-alpha.2](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.2) · 2026-12-17
+## [0.1.0-alpha.2](https://github.com/Evol727/mOne/releases/tag/v0.1.0-alpha.2) · 2026-12-17
 
 - Open `fon tui` to review diffs, create and fork workspaces, and confirm a patch before applying it. A change to the reviewed patch stops the write.
 - Run `fon tui -- COMMAND` to compare check output in the dashboard.
 - Try `fon tui --demo` or double-click `tui.cmd` on Windows. The temporary shipping project uses Cargo when available and a labeled Git source check otherwise.
 
-## [0.1.0-alpha.1](https://github.com/Evol727/fon-os/releases/tag/v0.1.0-alpha.1) · 2026-12-17
+## [0.1.0-alpha.1](https://github.com/Evol727/mOne/releases/tag/v0.1.0-alpha.1) · 2026-12-17
 
 First public preview for Windows x64 and Linux x64.
 

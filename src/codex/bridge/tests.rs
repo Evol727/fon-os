@@ -53,7 +53,7 @@ fn events(item: Value, id: usize) -> Vec<u8> {
 }
 
 #[test]
-#[ignore = "requires OS sandbox, a built Fon binary and real native Codex CLI. No API key or network"]
+#[ignore = "requires OS sandbox, a built mOne binary and real native Codex CLI. No API key or network"]
 fn isolated_codex_fixture() {
     exercise(false);
     exercise(true);
@@ -73,9 +73,9 @@ fn exercise(with_git: bool) {
         git::output(git::command(&root).args(["add", "."])).unwrap();
         git::output(git::command(&root).args([
             "-c",
-            "user.name=Fon",
+            "user.name=mOne",
             "-c",
-            "user.email=fixture@fon.invalid",
+            "user.email=fixture@mOne.invalid",
             "commit",
             "--no-gpg-sign",
             "-qm",
@@ -94,7 +94,7 @@ fn exercise(with_git: bool) {
             &task,
             exe,
             cli,
-            "fon-fixture-prompt".into(),
+            "mOne-fixture-prompt".into(),
             &|| {
                 if stopped.load(Ordering::Acquire) {
                     return Err("fixture cancelled".into());
@@ -106,7 +106,7 @@ fn exercise(with_git: bool) {
             },
             |body| {
                 calls += 1;
-                assert!(body.to_string().contains("fon-fixture-prompt"));
+                assert!(body.to_string().contains("mOne-fixture-prompt"));
                 assert!(!body.to_string().contains("private-sentinel"));
                 if calls == 1 {
                     // Codex itself may mount an empty read-only .git placeholder.
