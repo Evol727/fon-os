@@ -1,5 +1,6 @@
 use super::smart::Finding;
 use super::{Agent, Desk, Page, Target, input, tr};
+use crate::codex::provider::Wire;
 use crate::tui::view::{
     ACTIVE, BG, BLUE, DIM, GOLD, INK, MINT, PANEL, SURFACE, at, changes, clip, diff_lines, fill,
     safe, studio_header, tail,
@@ -52,7 +53,7 @@ fn heading(label: &'static str, width: u16) -> Line<'static> {
     ])
 }
 
-impl Desk<'_> {
+impl Desk {
     fn stats(&self) -> String {
         if self.blocked {
             return tr("Review unavailable", "无法核对改动").into();
@@ -122,6 +123,10 @@ impl Desk<'_> {
         }
         if self.language.open() {
             self.language.draw(f, &mut self.controls);
+            return;
+        }
+        if self.models.open() {
+            self.models.draw(f, &mut self.controls);
             return;
         }
         if let Some(panel) = &mut self.coach {
@@ -307,6 +312,14 @@ impl Desk<'_> {
             Line::from(tr("STATUS", "项目状态")).fg(BLUE).bold(),
         );
         at(f, r, 2, Line::from(self.agent.title()).fg(INK).bold());
+        if let Some(profile) = self.agent.profile() {
+            at(
+                f,
+                r,
+                3,
+                Line::from(format!("Codex · {}", profile.wire.label())).fg(DIM),
+            );
+        }
         at(
             f,
             r,
@@ -364,7 +377,7 @@ impl Desk<'_> {
     fn compose(&mut self, f: &mut Frame, r: Rect) {
         let codex = self.agent.online();
         let agent = Line::from(vec![
-            format!(" {} ", self.agent.title())
+            format!(" {} ", clip(self.agent.title(), r.width as usize - 5))
                 .fg(INK)
                 .bg(ACTIVE)
                 .bold(),
@@ -410,7 +423,7 @@ impl Desk<'_> {
                 "Check the current copy offline. No AI changes will be made.",
                 "离线检查当前副本，不调用 AI，也不会修改项目。",
             ),
-            Agent::ChatGpt(_) | Agent::Isolated(_) => tr(
+            Agent::ChatGpt(_) | Agent::Custom(..) | Agent::Isolated(_) => tr(
                 "Describe a change, e.g. add a dark mode and check that it works…",
                 "输入需求，例如「给首页加一个深色模式，并检查效果」…",
             ),
@@ -469,6 +482,9 @@ impl Desk<'_> {
                 .map(|choice| {
                     let detail = match choice {
                         Agent::ChatGpt(_) => tr("Use Codex permissions", "由 Codex 管理权限"),
+                        Agent::Custom(_, p) => {
+                            return format!("{}  ·  Codex · {}", choice.title(), p.wire.label());
+                        }
                         Agent::Isolated(_) if !crate::connector::available() => {
                             tr("Needs API key and curl", "需密钥和 curl")
                         }
@@ -573,6 +589,17 @@ impl Desk<'_> {
                 .unwrap_or_else(|| vec![Line::from(tr("No check output.", "没有检查输出。"))]),
             Page::Consent => {
                 let (path, scope, account) = match &self.agent {
+                    Agent::Custom(path, _) => (
+                        path,
+                        tr(
+                            "Local Codex controls files and tools outside the mOne sandbox.",
+                            "本机 Codex 在 mOne 沙箱外管理文件访问和工具调用。",
+                        ),
+                        tr(
+                            "This endpoint may receive code and tool output. Provider charges may apply.",
+                            "代码和工具输出可能发给下方服务，由供应商计费。",
+                        ),
+                    ),
                     Agent::ChatGpt(path) => (
                         path,
                         tr(
@@ -629,6 +656,23 @@ impl Desk<'_> {
                 v.push(heading(tr("Access and cost", "访问权限与用量"), r.width));
                 v.push(Line::from(scope).fg(GOLD));
                 v.push(Line::from(account).fg(INK));
+                if let Some(p) = self.agent.profile() {
+                    v.push(Line::from(vec![
+                        tr("Model   ", "模型   ").fg(DIM),
+                        p.model.clone().fg(MINT).bold(),
+                    ]));
+                    let route = if p.wire == Wire::Responses {
+                        tr("Codex connects directly", "Codex 直连")
+                    } else {
+                        tr("mOne converts requests locally", "mOne 在本机转换协议")
+                    };
+                    v.push(Line::from(vec![
+                        tr("Format  ", "协议   ").fg(DIM),
+                        p.wire.label().fg(INK).bold(),
+                        format!("  ·  {route}").fg(DIM),
+                    ]));
+                    v.push(Line::from(vec!["API    ".fg(DIM), p.endpoint().fg(BLUE)]));
+                }
                 if matches!(self.agent, Agent::Isolated(_)) {
                     v.push(
                         Line::from(format!(
@@ -774,6 +818,9 @@ impl Desk<'_> {
                 if self.agent != Agent::Demo {
                     primary.push((F(7), tr("F7 Agent", "F7 助手")))
                 }
+                if self.access.can_request_network && self.agent != Agent::Demo {
+                    primary.push((F(8), tr("F8 Model/API", "F8 模型/API")));
+                }
                 if self.agent.online() {
                     primary.push((F(6), tr("F6 Chat", "F6 对话")))
                 }
@@ -783,10 +830,15 @@ impl Desk<'_> {
                 secondary.push((F(1), tr("F1 Advanced", "F1 高级工具")));
                 secondary.push((Esc, tr("Esc Home", "Esc 首页")));
             }
-            Page::Agents | Page::Chats => primary.extend([
-                (Enter, tr("Enter Select", "回车 选择")),
-                (Esc, tr("Esc Back", "Esc 返回")),
-            ]),
+            Page::Agents | Page::Chats => {
+                primary.extend([
+                    (Enter, tr("Enter Select", "回车 选择")),
+                    (Esc, tr("Esc Back", "Esc 返回")),
+                ]);
+                if self.page == Page::Agents && self.access.can_request_network {
+                    primary.push((F(8), tr("F8 Model/API", "F8 模型/API")));
+                }
+            }
             Page::Running => {
                 primary.push((Esc, tr("Esc Stop", "Esc 停止任务")));
                 if self.access.can_request_network && self.agent.online() {
@@ -834,6 +886,9 @@ impl Desk<'_> {
                     ));
                 } else {
                     primary.push((PageDown, tr("PgDn Read more", "PgDn 继续查看")))
+                }
+                if self.page == Page::Consent {
+                    primary.push((F(8), tr("F8 Model/API", "F8 模型/API")));
                 }
                 primary.push((Esc, tr("Esc Cancel", "Esc 取消")));
             }

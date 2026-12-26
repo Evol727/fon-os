@@ -52,7 +52,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Linux helper build failed' }
           New-Item -ItemType Directory -Path linux | Out-Null
           Copy-Item -LiteralPath 'target/x86_64-unknown-linux-musl/release/mOne' -Destination linux
-          Compress-Archive -LiteralPath $exe,'linux','setup-codex.cmd','demo.cmd','tui.cmd','relay-demo.cmd','docs','README.md','README.zh-CN.md','CHANGELOG.md','LICENSE' -DestinationPath "mOne-$env:TAG-windows-x86_64.zip"
+          $stage = New-Item -ItemType Directory -Path target/desktop-release
+          ./scripts/build-desktop.ps1 -Stage $stage.FullName
+          Compress-Archive -LiteralPath $exe,"$($stage.FullName)/desktop",'linux','setup-codex.cmd','demo.cmd','tui.cmd','relay-demo.cmd','docs','README.md','README.zh-CN.md','CHANGELOG.md','LICENSE' -DestinationPath "mOne-$env:TAG-windows-x86_64.zip"
       - name: Check and package Linux binary
         if: runner.os == 'Linux'
         shell: bash

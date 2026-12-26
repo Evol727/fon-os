@@ -3,6 +3,8 @@
 //! inspecting its contents. Never grant the SID access to the real workspace.
 #![cfg(windows)]
 
+pub mod credentials;
+
 use std::{
     ffi::OsStr,
     fs::{self, File},

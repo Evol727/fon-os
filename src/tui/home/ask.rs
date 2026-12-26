@@ -1,6 +1,6 @@
 //! Studio starts with an editable task. No project is opened while typing.
 use super::{
-    Controls, Health, Projects, Target, input,
+    Controls, Projects, Target, input,
     lookup::{self, Catalog, Hit, Reason},
     tr,
 };
@@ -139,7 +139,7 @@ impl Ask {
         controls: &mut Controls,
         recent: Option<&Project>,
         online: bool,
-        health: &Health,
+        model: &str,
         notice: &str,
     ) {
         let (w, h) = (f.area().width, f.area().height);
@@ -226,15 +226,23 @@ impl Ask {
         );
         let label = tr("F1 Setup", "F1 环境检查");
         controls.buttons(f, bar, &[(KeyCode::F(1), label)]);
-        let left = bar.x + Line::from(label).width() as u16 + 4;
-        let (status, color) = if !online {
-            (tr("Local checks", "本地检查"), BLUE)
-        } else if health.codex.is_some() || health.isolated {
-            (tr("Codex detected", "已找到 Codex"), MINT)
+        let mut left = bar.x + Line::from(label).width() as u16 + 4;
+        if online {
+            let models = tr("F8 Model/API", "F8 模型/API");
+            controls.buttons(
+                f,
+                Rect::new(left, bar.y, right - left, 1),
+                &[(KeyCode::F(8), models)],
+            );
+            left += Line::from(models).width() as u16 + 4;
+        }
+        let (status, color) = if online {
+            (model, MINT)
         } else {
-            (tr("Codex not found", "未找到 Codex"), GOLD)
+            (tr("Local checks", "本地检查"), BLUE)
         };
-        if right - left >= Line::from(status).width() as u16 + 3 {
+        let status = clip(status, right.saturating_sub(left + 3) as usize);
+        if right >= left + 7 {
             at(
                 f,
                 Rect::new(left, bar.y, right - left, 1),
@@ -475,6 +483,7 @@ mod tests {
                 Target::Key(Esc),
                 Target::Key(F(2)),
                 Target::Key(F(3)),
+                Target::Key(F(8)),
             ] {
                 assert_eq!(ui.controls.hit(ui.controls.click(target)), Some(target));
             }
@@ -487,6 +496,47 @@ mod tests {
             );
             ui.ask.selected = None;
         }
+    }
+
+    #[test]
+    fn model_menu_keeps_the_task_separate_from_keys_and_restores_saved_models() {
+        let root = crate::demo::create_temp_project("models-home").unwrap();
+        let mut ui = picker(&root);
+        ui.landing();
+        ui.models = super::super::models::Picker::load(Some(root.clone()));
+        ui.ask.text = "unchanged".into();
+        ui.ask.cursor = ui.ask.text.len();
+        ui.key(F(8)).unwrap();
+        ui.key(Char('n')).unwrap();
+        ui.models.paste("http://127.0.0.1:11434/v1");
+        ui.key(BackTab).unwrap();
+        ui.models.paste("model-01");
+        ui.key(F(9)).unwrap();
+        assert_eq!(ui.models.active().unwrap().model, "model-01");
+        ui.models = super::super::models::Picker::load(Some(root.clone()));
+        assert_eq!(ui.models.active().unwrap().model, "model-01");
+        ui.key(F(8)).unwrap();
+        ui.key(Char('e')).unwrap();
+        ui.key(F(5)).unwrap();
+        ui.models.paste("model-02");
+        ui.key(F(9)).unwrap();
+        assert_eq!(ui.models.active().unwrap().model, "model-02");
+        ui.key(F(8)).unwrap();
+        ui.key(Delete).unwrap();
+        ui.key(Esc).unwrap();
+        assert_eq!(ui.models.active().unwrap().model, "model-02");
+        ui.key(Delete).unwrap();
+        ui.key(Char('y')).unwrap();
+        assert!(ui.models.active().is_none() && !ui.models.open());
+        ui.key(F(8)).unwrap();
+        ui.key(Char('n')).unwrap();
+        ui.key(Tab).unwrap();
+        ui.models.paste("dummy-token");
+        ui.key(F(3)).unwrap();
+        ui.key(F(8)).unwrap();
+        assert!(!ui.models.open() && !ui.access.can_request_network);
+        assert_eq!(ui.ask.text, "unchanged");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -1,8 +1,10 @@
 //! Local Codex handoff. Inspect session metadata only, never copy a transcript
 //! into the repository or guess a conversation with a global --last.
+mod adapter;
 mod branch;
 pub(crate) mod bridge;
 pub(crate) mod local;
+pub(crate) mod provider;
 pub(crate) mod turn;
 use crate::{Result, Task, directory, tr};
 use chrono::{DateTime, Local};

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/Evol727/mOne/releases/tag/v0.3.0) · mOne Desktop · 2026-12-26
+
+- Open a light Windows desktop workspace with a mouse-driven sidebar, animated controls, project suggestions, favorites, review dialogs and an offline demo. Keep the entire extracted folder together. Terminal Studio is available with `mOne studio --terminal`.
+- Connect an API by URL and key, fetch model IDs on demand, filter results locally and switch profiles. Windows can protect keys for the current account. Linux retains keys in memory only.
+- Keep local Codex tools and the existing approval flow. Use Responses directly or translate Chat Completions and Anthropic Messages locally. The adapters incorporate [CC Switch code under the MIT license](docs/CC-Switch-MIT.md).
+- Review the destination and prompt before each online task. Check the file diff and approve write-back separately. Linux packages keep the terminal interface.
+
 ## [0.2.1](https://github.com/Evol727/mOne/releases/tag/v0.2.1) · mOne Studio · 2026-12-24
 
 - Fon OS is now **mOne**. Use `mOne.exe` on Windows or `mOne` on Linux. Existing settings, `FON_*` variables, saves and workspace directories remain compatible.

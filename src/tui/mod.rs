@@ -4,9 +4,12 @@ mod health;
 mod home;
 mod input;
 mod language;
+mod models;
 mod projects;
 mod smart;
 mod studio;
+#[cfg(windows)]
+pub(crate) use studio::desktop;
 #[cfg(test)]
 mod tests;
 mod view;

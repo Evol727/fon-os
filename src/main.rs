@@ -37,6 +37,7 @@ fn help() {
 
   mOne home [FOLDER]               Open the project picker or a project
   mOne studio [FOLDER]             Describe a task, find a project, review results
+  mOne studio --terminal [FOLDER]  Use the keyboard-friendly terminal interface
   mOne lang [en|zh]                Show or save the language. F2 opens the language picker.
   mOne save A TITLE                Save A's files, including Git-visible new files
   mOne saves                       List saves, newest first
@@ -70,6 +71,7 @@ Without a sandbox, programs have host permissions. FON_LANG overrides saved lang
 
   mOne home [目录]                 打开项目首页或指定的项目
   mOne studio [目录]               输入需求，匹配本机项目，查看成果
+  mOne studio --terminal [目录]    在终端中打开工作台
   mOne lang [en|zh]                查看或设置语言。界面中按 F2 选择语言
   mOne save A 名称                 保存 A 的文件进度
   mOne saves                       查看存档，最新的在前
@@ -170,13 +172,34 @@ fn run() -> Result<u8> {
         return Ok(0);
     }
     let (policy, args) = sandbox::Policy::parse(&args)?;
+    #[cfg(windows)]
+    match args {
+        ["__desktop"] => {
+            tui::desktop::serve(&root, tui::Access::studio(policy)?)?;
+            return Ok(0);
+        }
+        [] | ["studio"] | ["studio", _]
+            if args.get(1) != Some(&"--help")
+                && args.get(1) != Some(&"--terminal")
+                && (!args.is_empty() || std::io::stdin().is_terminal())
+                && tui::desktop::launch(policy, args.get(1).copied())? =>
+        {
+            return Ok(0);
+        }
+        _ => (),
+    }
     match args {
         [] if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() => {
             tui::home(&root, None, tui::Access::studio(policy)?)?
         }
         ["home"] => tui::home(&root, None, policy)?,
         ["home", folder] if *folder != "--help" => tui::home(&root, Some(folder), policy)?,
-        ["studio"] => tui::home(&root, None, tui::Access::studio(policy)?)?,
+        ["studio"] | ["studio", "--terminal"] => {
+            tui::home(&root, None, tui::Access::studio(policy)?)?
+        }
+        ["studio", "--terminal", folder] => {
+            tui::home(&root, Some(folder), tui::Access::studio(policy)?)?
+        }
         ["studio", folder] if *folder != "--help" => {
             tui::home(&root, Some(folder), tui::Access::studio(policy)?)?
         }

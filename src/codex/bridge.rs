@@ -4,7 +4,7 @@
 use crate::{Result, Task, connector, protection, sandbox, tr};
 use serde_json::{Value, json};
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 use std::{
     fs,
     io::{self, Read, Write},

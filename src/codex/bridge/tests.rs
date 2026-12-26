@@ -23,7 +23,7 @@ fn model_policy_rebuilds_untrusted_requests() {
     assert!(packet(&u32::MAX.to_be_bytes()[..]).is_err());
 }
 
-fn events(item: Value, id: usize) -> Vec<u8> {
+pub(in crate::codex) fn events(item: Value, id: usize) -> Vec<u8> {
     let mut response = json!({"id":format!("resp_{id}"),"object":"response","created_at":1680000000,"status":"in_progress","model":connector::MODEL,"output":[]});
     let mut pending = item.clone();
     pending["status"] = "in_progress".into();

@@ -1,5 +1,5 @@
 mod ask;
-mod lookup;
+pub(super) mod lookup;
 pub(super) use lookup::project_label;
 
 use super::{
@@ -7,7 +7,7 @@ use super::{
     health::Health,
     input::{self, Controls, Target},
     language::Picker,
-    project,
+    models, project,
     projects::Projects,
     session, tr,
     view::{ACTIVE, BG, BLUE, DIM, GOLD, INK, MINT, PANEL, at, clip, fill, safe, tail},
@@ -72,11 +72,12 @@ fn containing_project(dir: &Path) -> Option<PathBuf> {
         .map(Path::to_owned)
 }
 
-fn can_open(path: &Path, guided: bool) -> bool {
+pub(super) fn can_open(path: &Path, guided: bool) -> bool {
     path.join(".git").exists() || (guided && path.is_dir() && containing_project(path).is_none())
 }
 
 struct Home {
+    models: models::Picker,
     ask: ask::Ask,
     failed: Option<OpenError>,
     controls: Controls,
@@ -190,6 +191,20 @@ impl Home {
 
     fn key(&mut self, key: KeyCode) -> Result<Option<Choice>> {
         use KeyCode::*;
+        if self.models.open() && key != F(3) {
+            if self.models.handle(key) {
+                self.notice = if self.models.active().is_some() && self.health.codex.is_none() {
+                    tr(
+                        "Saved. Install local Codex to use this model.",
+                        "已保存。使用自定义模型需要安装本机 Codex CLI。",
+                    )
+                } else {
+                    tr("Model updated. No task sent.", "已更新模型，未发送任务。")
+                }
+                .into();
+            }
+            return Ok(None);
+        }
         if self.language.handle(key, &mut self.notice) {
             return Ok(None);
         }
@@ -270,7 +285,15 @@ impl Home {
         }
         if key == F(3) {
             self.access.lock()?;
+            self.models = models::Picker::default();
             self.notice = self.access.label();
+            return Ok(None);
+        }
+        if key == F(8)
+            && self.access.can_request_network
+            && matches!(self.page, Page::Ask | Page::Start)
+        {
+            self.models.show();
             return Ok(None);
         }
         if matches!(self.page, Page::Ask) {
@@ -667,6 +690,10 @@ impl Home {
             self.language.draw(f, &mut self.controls);
             return;
         }
+        if self.models.open() {
+            self.models.draw(f, &mut self.controls);
+            return;
+        }
         if let Some(error) = &self.failed {
             let inner = size.inner(Margin::new(3, 1));
             at(
@@ -710,7 +737,18 @@ impl Home {
                 &mut self.controls,
                 self.projects.items.first(),
                 self.access.can_request_network,
-                &self.health,
+                self.models
+                    .active()
+                    .map(|p| p.model.as_str())
+                    .unwrap_or_else(|| {
+                        if self.health.codex.is_some() {
+                            "ChatGPT"
+                        } else if self.health.isolated {
+                            "Codex · API"
+                        } else {
+                            tr("Codex not found", "未找到 Codex")
+                        }
+                    }),
                 &self.notice,
             );
             return;
@@ -1175,6 +1213,9 @@ impl Home {
     }
 
     fn mouse(&mut self, mouse: event::MouseEvent) -> Option<KeyCode> {
+        if self.models.open() {
+            return self.models.mouse(self.controls.hit(mouse)?);
+        }
         if self.language.open() {
             return self.language.mouse(self.controls.hit(mouse)?);
         }
@@ -1199,8 +1240,12 @@ impl Home {
     fn choose(&mut self) -> Result<Choice> {
         session(|terminal| {
             loop {
+                self.models.poll();
                 let size = terminal.draw(|f| self.draw(f))?.area;
                 let small = size.width < 60 || size.height < 16;
+                if self.models.waiting() && !event::poll(std::time::Duration::from_millis(60))? {
+                    continue;
+                }
                 let event = match event::read()? {
                     Event::Mouse(mouse) if !small => match self.mouse(mouse) {
                         Some(code) => Event::Key(input::key_event(code)),
@@ -1240,6 +1285,7 @@ impl Home {
                         }
                         if matches!(self.page, Page::Ask)
                             && self.failed.is_none()
+                            && !self.models.open()
                             && !self.language.open()
                             && k.code == KeyCode::Enter
                             && k.modifiers.contains(KeyModifiers::SHIFT)
@@ -1257,6 +1303,10 @@ impl Home {
                     Event::Paste(text)
                         if !small && !self.language.open() && self.failed.is_none() =>
                     {
+                        if self.models.open() {
+                            self.models.paste(&text);
+                            continue;
+                        }
                         if matches!(self.page, Page::Ask) {
                             self.ask
                                 .paste(&text, &self.cwd, &self.projects, &mut self.notice);
@@ -1285,6 +1335,7 @@ impl Home {
 
 pub fn home(cwd: &Path, folder: Option<&str>, access: impl Into<super::Access>) -> Result<()> {
     let mut ui = Home {
+        models: models::Picker::load(settings::state_dir()),
         ask: ask::Ask::default(),
         failed: None,
         controls: Controls::default(),
@@ -1341,6 +1392,7 @@ pub fn home(cwd: &Path, folder: Option<&str>, access: impl Into<super::Access>) 
                         &path,
                         &mut ui.projects,
                         &mut ui.access,
+                        &mut ui.models,
                         false,
                         draft,
                     )? {
@@ -1381,6 +1433,7 @@ mod tests {
 
     pub(super) fn picker(cwd: &Path) -> Home {
         Home {
+            models: models::Picker::default(),
             ask: ask::Ask::default(),
             failed: None,
             controls: Controls::default(),
@@ -1520,6 +1573,7 @@ mod tests {
     #[test]
     fn studio_home_uses_resized_terminal_and_rebuilds_mouse_targets() {
         let mut ui = Home {
+            models: models::Picker::default(),
             ask: ask::Ask::default(),
             failed: None,
             controls: Controls::default(),
@@ -1554,6 +1608,7 @@ mod tests {
     #[test]
     fn language_picker_keeps_the_path_and_studio_lock() {
         let mut ui = Home {
+            models: models::Picker::default(),
             ask: ask::Ask::default(),
             failed: None,
             controls: Controls::default(),
@@ -1618,6 +1673,7 @@ mod tests {
         fs::create_dir_all(project.join(".git")).unwrap();
         let file = Some(root.join("state"));
         let mut ui = Home {
+            models: models::Picker::default(),
             ask: ask::Ask::default(),
             failed: None,
             controls: Controls::default(),

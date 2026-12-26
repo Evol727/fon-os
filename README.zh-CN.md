@@ -6,29 +6,54 @@
 
 输入「帮我在 mOne 的工具栏加个搜索按钮」，下面就会显示匹配的本地项目。核对路径后，让 AI 在副本里改。你可以看差异、换个思路再试，也可以从改动前的存档重新开始。
 
-[English](README.md) · [Windows x64 下载](https://github.com/Evol727/mOne/releases/download/v0.2.1/mOne-v0.2.1-windows-x86_64.zip) · [Linux x64 下载](https://github.com/Evol727/mOne/releases/download/v0.2.1/mOne-v0.2.1-linux-x86_64.tar.gz) · [发行说明](https://github.com/Evol727/mOne/releases/tag/v0.2.1) · [反馈](https://github.com/Evol727/mOne/issues)
+[English](README.md) · [Windows x64 下载](https://github.com/Evol727/mOne/releases/download/v0.3.0/mOne-v0.3.0-windows-x86_64.zip) · [Linux x64 下载](https://github.com/Evol727/mOne/releases/download/v0.3.0/mOne-v0.3.0-linux-x86_64.tar.gz) · [发行说明](https://github.com/Evol727/mOne/releases/tag/v0.3.0) · [反馈](https://github.com/Evol727/mOne/issues)
 
-![mOne 工作台根据需求匹配本地项目](docs/studio.zh-CN.png)
+![mOne Windows 桌面版的任务输入框和左侧模型入口](docs/desktop.zh-CN.png)
 
-**升级到 v0.2.1**　Fon OS 已更名为 mOne。请解压到新目录，把快捷方式或脚本里的程序改为 Windows 的 `mOne.exe` 或 Linux 的 `mOne`。保留原有 `.fon` 文件夹、设置和 `FON_*` 环境变量即可。[核对 SHA-256](https://github.com/Evol727/mOne/releases/download/v0.2.1/SHA256SUMS)
+**Windows 桌面版**　把下载的 ZIP 完整解压到新文件夹，保留旁边的 `desktop` 目录，双击 `mOne.exe`。需要 Microsoft Edge WebView2 运行时和 .NET Framework 4.6.2 或更高版本。升级时保留原有项目中的 `.fon` 文件夹和用户设置。[核对 SHA-256](https://github.com/Evol727/mOne/releases/download/v0.3.0/SHA256SUMS)
 
 ## 开始使用工作台
 
-Windows 请完整解压，双击 `mOne.exe`。Linux 解压后运行 `./mOne studio`，离线沙箱需要 bubblewrap。离线演示、普通文件夹存档和读档无需 AI 账号。源码构建用 `cargo run --locked --release -- studio`。
+1. **输入需求**。输入「给 mOne 首页加一个搜索按钮」。匹配结果出现在输入框下方。点项目名称选中它，也可以在左栏的「我的项目」中打开文件夹或收藏常用项目。
+2. **选择模型**。点击左侧图层图标进入「模型与 API」，选择 ChatGPT 登录或接入自己的模型。填入 Base URL 和 API Key 后点「检测模型」。单个结果会自动填入空白 ID，多个结果可以搜索选择。支持手动填写。点击「保存并使用」完成切换。拨杆图标可切换运行方式。
+3. **按需授权**。点蓝色箭头核对项目、程序、模型、权限和本轮内容。允许后在副本中运行。任务结束可展开检查日志、审查文件差异、继续修改、从存档恢复或单独确认写回。
+4. **先离线体验**。点左侧播放图标进入「实验室」，运行临时项目演示。无需账号。右上角可锁定离线直到退出，下方设置可以切换语言。高级协作工具仍可在终端使用。
+
+### 终端版工作台
+
+Windows 运行 `mOne.exe studio --terminal`。Linux 解压后运行 `./mOne studio`，离线沙箱需要 bubblewrap。源码构建终端版用 `cargo run --locked --release -- studio --terminal`。在 Windows 用 PowerShell 7.4 或更高版本运行 `.\scripts\package.ps1 -Preview` 可构建桌面版，首次构建从 NuGet 获取并校验固定版本的 WebView2 SDK。下面的快捷键用于终端版。
 
 1. **直接输入需求**。打开就能打字，例如「帮我在 mOne 加个按钮」。mOne 会在输入框下方显示匹配的项目。匹配明确时直接按回车，同名或线索不足时用 **↑ ↓** 或鼠标选一个。只输入项目名可以先打开项目。留空按回车继续上次的项目。
-2. **核对项目和需求**。检测到本机 Codex 后，工作台默认选择「Codex · ChatGPT 登录」。核对项目位置、需求和权限后按 **Y** 仅允许本轮。副本里有待审查的修改时，先看改动，按 **C** 继续刚才的需求。mOne 先存档，再通过本机客户端检查登录。**Esc** 请求停止，**F3** 停止并锁定离线至退出。
+2. **核对项目和需求**。首次使用本机 Codex 时默认选择「ChatGPT 登录」。按 **F8** 可切换到自己的模型和 API。核对项目位置、任务、模型和权限后按 **Y** 仅允许本轮。副本里有待审查的修改时，先看改动，按 **C** 继续刚才的需求。mOne 在启动前自动存档。**Esc** 请求停止，**F3** 停止并锁定离线至退出。
 3. **查看成果**。按 **V** 看文件差异，**L** 看检查结果，**C** 继续优化，**D → Y** 从本轮前的存档恢复到新副本。任务失败时按 **C** 可修改原需求再试。**回车 → Y** 将副本中积累的全部修改写回原项目，不自动提交。写回后按 **C** 接着做下一项任务。
 
-**首次使用**　请先在本机 [Codex](https://developers.openai.com/codex/cli/) 中[使用 ChatGPT 登录](https://developers.openai.com/codex/auth)。Windows 优先使用桌面应用附带的 `codex.exe`，也可用 PATH 中的原生程序。Linux 需要 PATH 中的 `codex`。首页 **F1** 可查看程序路径。若登录未被识别，请核对同一客户端的 `codex login status`。在 Windows 上请先完成 Codex 自己的沙箱设置。
+**首次使用**　安装本机 [Codex](https://developers.openai.com/codex/cli/)。使用默认模式时请[使用 ChatGPT 登录](https://developers.openai.com/codex/auth)，自定义模型可直接用自己的密钥。Windows 优先使用桌面应用附带的 `codex.exe`，也可用 PATH 中的原生程序。Linux 需要 PATH 中的 `codex`。首页 **F1** 可查看程序路径。若登录未被识别，请核对同一客户端的 `codex login status`。在 Windows 上请先完成 Codex 自己的沙箱设置。
+
+### 用自己的模型运行 Codex
+
+1. 在首页、项目输入页或联网确认页按 **F8 → N**。粘贴完整接口地址可自动识别协议。只填了 `https://api.example.com/v1` 这样的基础地址时，按 **F6** 或点击协议名切换。
+2. 按 **Tab** 填写 API Key，模型 ID 留空时在密钥框按 **回车**，或按 **F7 检测模型**。mOne 用密钥向该服务查询 `/models`，不发送任务或代码。只有一个模型时自动填入空白 ID。多个模型可直接打字筛选，用 **↑ ↓** 和 **回车** 选择。**Esc** 取消检测或返回编辑。
+3. 服务不提供列表时，可用 **Tab** 切到模型 ID 手动填写。按 **F9** 保存并使用，保存不会发出请求。模型列表只反映服务商返回的名称，无法证明代理背后实际运行的模型或工具能力。
+4. 按 **F8** 用方向键选择模型，回车切换。**E** 可改地址和密钥，**D** 沿用同一个 API 添加另一个模型，**Del** 删除配置。选择 ChatGPT 可恢复本机登录。
+
+| 服务商给出的地址结尾 | F6 选项 | 处理方式 |
+| --- | --- | --- |
+| `/responses` | Responses | 本机 Codex 直连 |
+| `/chat/completions` | Chat Completions | mOne 在本机转换，使用 Bearer 密钥 |
+| `/messages` | Anthropic Messages | mOne 在本机转换，使用 x-api-key |
+
+模型需要支持工具调用。两种转换模式使用系统 curl，已内置[改编自 CC Switch 的协议转换代码](docs/CC-Switch-MIT.md)，无需安装 CC Switch。代码和命令输出可能发送给所选服务，请在按 **Y** 前核对最终请求地址。不同服务的模型 ID、额度和工具支持可能不同。
+
+Windows 默认按当前用户加密保存密钥，编辑时可按 **F4** 改为仅本次使用。Linux 只在本次会话保留密钥。换服务地址请重新填写密钥。mOne 记住上次在 F8 中选择的模型，不修改全局 Codex 或 CC Switch 配置。
 
 | 按 F7 选择 | 需要什么 | 运行范围 |
 | --- | --- | --- |
 | Codex · ChatGPT 登录 | 本机 Codex 和 ChatGPT 账号额度 | 在临时副本里运行，由 Codex 管理权限，位于 mOne 沙箱外 |
+| 自定义模型 | 本机 Codex 和 F8 选中的服务 | 同样由 Codex 管理文件和工具调用，按所选服务计费 |
 | Codex · mOne 隔离运行 (API) | 单独计费的 API 密钥和隔离工具 | 临时副本，命令离线，mOne 转发模型请求 |
 | 本地检查 | 无需 AI 账号 | 离线检查副本 |
 
-使用在线助手时，代码和命令输出可能发送给 OpenAI。请移除不应发送的数据，只打开可信项目。登录模式允许 Codex 在自身权限范围内访问本机文件。失败时 mOne 会停下来，不自动切换模式。详细限制见[联网范围](docs/networking.zh-CN.md)。
+使用在线助手时，代码和命令输出可能发送给 OpenAI 或所选服务。请移除不应发送的数据，只打开可信项目。本机 Codex 可在自身权限范围内访问本机文件。失败时 mOne 会停下来，不自动切换模式。详细限制见[联网范围](docs/networking.zh-CN.md)。
 
 **接着聊**　按 **F6** 可选新对话或附带本次工作台上次回复的前 2000 字。切换助手会清除这段上下文，保留草稿。想接续原项目完整对话，请用 **F1 高级工具 → F7**。读档只恢复文件。
 
@@ -148,7 +173,7 @@ mOne --sandbox compare --json A B -- findstr.exe /L hello result.txt
 - Linux 需要安装 bubblewrap（Ubuntu 可用 `sudo apt install bubblewrap`）并允许用户命名空间。可以试试 `mOne --sandbox run A -- sh -c 'echo hello > result.txt'`。系统程序目录只读，工作目录为 `/work`，临时目录为 `/tmp`。
 - `run`、`agent`、`compare`、终端界面的助手和测试都使用同一规则。沙箱启动失败会停止执行。沙箱不联网，不接收交互输入，不传入本机登录凭据和任意环境变量。程序仍能读取 `FON_TASK`、`FON_BASE`，助手还会得到 `FON_SAVE`。需要联网、交互登录或依赖本机缓存的工具可能无法运行。
 - 每次命令都在临时目录运行。命令成功后，mOne 会校验文件，再将改动带回选中的副本。命令失败、取消、出现链接或保留路径、检测到副本被同时修改，都会放弃导入。写回原项目仍需另行确认。
-- **敏感路径保护**会排除 `.env`、`.env.*`、`.ssh`、`.aws`、`.npmrc`、常见凭据文件和 `.pem`、`.key`、`.pfx` 等密钥文件，即使它们已被 Git 跟踪。具体见[文件名匹配规则](https://github.com/Evol727/mOne/blob/v0.2.1/src/protection.rs)。此外还排除 `.git` 和新增的忽略文件。沙箱内创建受保护的路径，或改动任何目录里的 `.gitignore`、`.gitattributes`，整次改动都不会导入。暂不支持 Git 过滤器属性，以及合计超过 8 MiB 的 Git 规则文件。
+- **敏感路径保护**会排除 `.env`、`.env.*`、`.ssh`、`.aws`、`.npmrc`、常见凭据文件和 `.pem`、`.key`、`.pfx` 等密钥文件，即使它们已被 Git 跟踪。具体见[文件名匹配规则](https://github.com/Evol727/mOne/blob/v0.3.0/src/protection.rs)。此外还排除 `.git` 和新增的忽略文件。沙箱内创建受保护的路径，或改动任何目录里的 `.gitignore`、`.gitattributes`，整次改动都不会导入。暂不支持 Git 过滤器属性，以及合计超过 8 MiB 的 Git 规则文件。
 - **每条沙箱命令从启动起默认限时 300 秒**。在子命令前加 `--timeout 60` 就会开启沙箱并改为 60 秒。也可以用环境变量 `FON_TIMEOUT_SECS` 设置沙箱时限。只接受 1 到 86400 的整数秒，命令行参数优先。超时后停止执行，放弃改动并返回 124。比较多个副本时，该行记录 124，后续副本继续运行。宿主模式和 Git 准备阶段不计时。
 - 保护规则按名称匹配。写在其他文件内容或命令参数里的密钥仍可能被读取。本机副本、存档和差异也可能包含敏感文件，请把凭据放在项目外。强行关闭 mOne 可能在磁盘上留下临时副本。
 - 请使用可信的原仓库、Git 配置和系统工具。mOne 的 Git 操作在宿主上执行。系统对应用开放的资源仍可能可读，沙箱没有完整的 CPU、内存或磁盘配额。命令输出按文本处理，标准输出和错误各保留前 64 KiB。沙箱演示仅检查源码文本。

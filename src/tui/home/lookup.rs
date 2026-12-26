@@ -217,7 +217,7 @@ impl Project {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Reason {
+pub(in crate::tui) enum Reason {
     Other,
     Keywords(usize),
     Part,
@@ -226,13 +226,13 @@ pub(super) enum Reason {
     Exact,
 }
 
-pub(super) struct Hit {
+pub(in crate::tui) struct Hit {
     pub path: PathBuf,
     pub reason: Reason,
     pub title: Option<String>,
 }
 
-pub(super) struct Catalog(Vec<Project>);
+pub(in crate::tui) struct Catalog(Vec<Project>);
 
 impl Catalog {
     pub fn discover(cwd: &Path, history: &Projects, home: Option<&Path>) -> Self {
@@ -363,7 +363,7 @@ fn key(path: &Path) -> PathBuf {
     }
 }
 
-pub(super) fn name_only(text: &str, path: &Path, title: Option<&str>) -> bool {
+pub(in crate::tui) fn name_only(text: &str, path: &Path, title: Option<&str>) -> bool {
     let name = compact(&path.file_name().unwrap_or_default().to_string_lossy());
     let query = compact(text);
     let bare = query

@@ -1,14 +1,16 @@
 //! The short path through Studio. The advanced workspace manager still owns
 //! manual forks, history, collaboration and interactive assistant sessions.
+#[cfg(windows)]
+pub(crate) mod desktop;
 mod job;
 mod screen;
 #[cfg(test)]
 mod tests;
 
 use super::{
-    Access, Controls, Target, actions, input, language, projects::Projects, session, smart,
+    Access, Controls, Target, actions, input, language, models, projects::Projects, session, smart,
 };
-use crate::{Result, Task, agent, save::Save, snapshot, tr, workspace};
+use crate::{Result, Task, agent, codex::provider::Profile, save::Save, snapshot, tr, workspace};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use std::{
     path::{Path, PathBuf},
@@ -18,13 +20,25 @@ use std::{
 #[derive(Clone, PartialEq)]
 enum Agent {
     ChatGpt(PathBuf),
+    Custom(PathBuf, Profile),
     Isolated(PathBuf),
     Inspect,
     Demo,
 }
 impl Agent {
     fn online(&self) -> bool {
-        matches!(self, Self::ChatGpt(_) | Self::Isolated(_))
+        matches!(
+            self,
+            Self::ChatGpt(_) | Self::Custom(..) | Self::Isolated(_)
+        )
+    }
+
+    fn profile(&self) -> Option<&Profile> {
+        if let Self::Custom(_, profile) = self {
+            Some(profile)
+        } else {
+            None
+        }
     }
 
     fn available(access: Access, demo: bool) -> Vec<Self> {
@@ -44,8 +58,9 @@ impl Agent {
         choices
     }
 
-    fn title(&self) -> &'static str {
+    fn title(&self) -> &str {
         match self {
+            Self::Custom(_, p) => &p.model,
             Self::ChatGpt(_) => tr("Codex · ChatGPT login", "Codex · ChatGPT 登录"),
             Self::Isolated(_) => tr("Codex · mOne sandbox (API)", "Codex · mOne 隔离运行 (API)"),
             Self::Inspect => tr("Offline checks", "本地检查"),
@@ -77,8 +92,8 @@ enum Exit {
     Quit,
 }
 
-struct Desk<'a> {
-    root: &'a Path,
+struct Desk {
+    root: PathBuf,
     project_label: String,
     name: String,
     base: String,
@@ -107,6 +122,7 @@ struct Desk<'a> {
     limit: u16,
     controls: Controls,
     language: language::Picker,
+    models: models::Picker,
     confirmed_visible: bool,
 }
 
@@ -114,8 +130,8 @@ fn next_name(rows: &[(String, Task)]) -> String {
     workspace::unused_name(rows.iter().map(|(name, _)| name.as_str()))
 }
 
-impl<'a> Desk<'a> {
-    fn new(root: &'a Path, access: Access, history: &Projects, demo: bool) -> Result<Self> {
+impl Desk {
+    fn new(root: &Path, access: Access, history: &Projects, demo: bool) -> Result<Self> {
         let start = snapshot::Start::capture(root)?;
         let rows = Task::list(root)?;
         let last = history
@@ -149,7 +165,7 @@ impl<'a> Desk<'a> {
             .into();
         }
         let mut desk = Self {
-            root,
+            root: root.to_owned(),
             project_label: super::home::project_label(root),
             name,
             base: task.base.clone(),
@@ -178,6 +194,7 @@ impl<'a> Desk<'a> {
             limit: 0,
             controls: Controls::default(),
             language: language::Picker::default(),
+            models: models::Picker::default(),
             confirmed_visible: false,
         };
         if let Err(e) = desk.refresh() {
@@ -192,6 +209,43 @@ impl<'a> Desk<'a> {
             .into();
         }
         Ok(desk)
+    }
+
+    fn select_agent(&mut self, selected: Agent) {
+        if self.agent != selected {
+            // Neither an account switch nor a key rotation inherits a previous reply.
+            self.last_reply.clear();
+            self.include_reply = false;
+            self.agent = selected;
+        }
+    }
+
+    fn use_model(&mut self) {
+        if !self.access.can_request_network || self.agent == Agent::Demo {
+            return;
+        }
+        self.choices.retain(|a| !matches!(a, Agent::Custom(..)));
+        let cli = self.choices.iter().find_map(|a| match a {
+            Agent::ChatGpt(path) => Some(path.clone()),
+            _ => None,
+        });
+        if let Some(cli) = cli {
+            let selected = if let Some(profile) = self.models.active() {
+                let a = Agent::Custom(cli, profile.clone());
+                self.choices.insert(1, a.clone());
+                a
+            } else {
+                Agent::ChatGpt(cli)
+            };
+            self.select_agent(selected);
+        } else if self.models.active().is_some() {
+            self.select_agent(Agent::Inspect);
+            self.notice = tr(
+                "Your model needs a local Codex CLI.",
+                "自定义模型需要安装本机 Codex CLI。",
+            )
+            .into();
+        }
     }
 
     fn receive_task(&mut self, draft: &str, history: &mut Projects) -> Result<()> {
@@ -222,7 +276,7 @@ impl<'a> Desk<'a> {
     }
 
     fn current(&self) -> Result<Task> {
-        let task = Task::open(self.root, &self.name)?;
+        let task = Task::open(&self.root, &self.name)?;
         if task.base != self.base || task.created()? != self.stamp {
             return Err(tr(
                 "Copy changed. Reopen the project.",
@@ -300,6 +354,7 @@ impl<'a> Desk<'a> {
     }
 
     fn poll(&mut self) {
+        self.models.poll();
         if let Some(coach) = &mut self.coach {
             coach.poll();
         }
@@ -340,8 +395,8 @@ impl<'a> Desk<'a> {
 
     fn discard(&mut self, history: &mut Projects) -> Result<()> {
         let save = self.save.as_ref().ok_or("Missing save")?;
-        let name = next_name(&Task::list(self.root)?);
-        let task = save.load(self.root, &name)?;
+        let name = next_name(&Task::list(&self.root)?);
+        let task = save.load(&self.root, &name)?;
         self.stamp = task.created()?;
         self.name = name;
         self.save = None;
@@ -354,7 +409,7 @@ impl<'a> Desk<'a> {
         self.last_reply.clear();
         self.include_reply = false;
         if self.agent != Agent::Demo {
-            history.remember(self.root, &self.name)?
+            history.remember(&self.root, &self.name)?
         }
         self.notice = tr(
             "Restored files in a new copy. Previous copy kept.",
@@ -365,6 +420,10 @@ impl<'a> Desk<'a> {
     }
 
     fn insert(&mut self, text: &str) {
+        if self.models.open() {
+            self.models.paste(text);
+            return;
+        }
         if self.language.open() {
             return;
         }
@@ -382,12 +441,24 @@ impl<'a> Desk<'a> {
 
     fn key(&mut self, key: KeyCode, history: &mut Projects) -> Result<Option<Exit>> {
         use KeyCode::*;
+        if self.models.open() && key != F(3) {
+            if self.models.handle(key) {
+                self.use_model();
+                let consent = self.page == Page::Consent;
+                self.change_page(Page::Write);
+                if consent && self.agent.online() {
+                    return self.key(Enter, history);
+                }
+            }
+            return Ok(None);
+        }
         if self.language.handle(key, &mut self.notice) {
             return Ok(None);
         }
         self.notice.clear();
         if key == F(3) {
             self.access.lock()?;
+            self.models = models::Picker::default();
             self.coach = None;
             if let Some(job) = &self.job {
                 job.cancel();
@@ -403,9 +474,18 @@ impl<'a> Desk<'a> {
             return Ok(None);
         }
         if let Some(coach) = &mut self.coach {
-            if key == F(10) || coach.key(key, self.root, self.access)? {
+            if key == F(10) || coach.key(key, &self.root, self.access)? {
                 self.coach = None;
             }
+            return Ok(None);
+        }
+        if key == F(8)
+            && self.agent != Agent::Demo
+            && self.access.can_request_network
+            && matches!(self.page, Page::Write | Page::Agents | Page::Consent)
+        {
+            self.confirmed_visible = false;
+            self.models.show();
             return Ok(None);
         }
         if key == F(10)
@@ -459,6 +539,13 @@ impl<'a> Desk<'a> {
                             "疑似粘贴了密钥，已阻止发送。请先移除密钥。",
                         )
                         .into();
+                    } else if self.agent.profile().is_some_and(|p| !p.ready()) {
+                        self.notice = tr(
+                            "F8 · Enter the API key for this session.",
+                            "请按 F8 补充本次使用的 API Key。",
+                        )
+                        .into();
+                        self.models.show();
                     } else if matches!(self.agent, Agent::Isolated(_))
                         && !crate::connector::available()
                     {
@@ -492,13 +579,7 @@ impl<'a> Desk<'a> {
                             if self.index == self.choices.len() {
                                 return Ok(Some(Exit::Assistants));
                             }
-                            let selected = self.choices[self.index].clone();
-                            if self.agent != selected {
-                                // Never forward the previous reply to a different provider.
-                                self.last_reply.clear();
-                                self.include_reply = false;
-                                self.agent = selected;
-                            }
+                            self.select_agent(self.choices[self.index].clone());
                         } else {
                             self.include_reply = self.index == 0 && !self.last_reply.is_empty();
                         }
@@ -521,7 +602,7 @@ impl<'a> Desk<'a> {
                     Page::Apply => {
                         self.change_page(Page::Results);
                         if !self.blocked {
-                            self.current()?.apply_reviewed(self.root, &self.patch)?;
+                            self.current()?.apply_reviewed(&self.root, &self.patch)?;
                             self.change_page(Page::Applied);
                         }
                     }
@@ -560,11 +641,13 @@ impl<'a> Desk<'a> {
             },
             Page::Applied => {
                 if matches!(key, Char('c' | 'C')) && self.agent != Agent::Demo {
-                    let mut next = Self::new(self.root, self.access, history, false)?;
+                    let mut next = Self::new(&self.root, self.access, history, false)?;
+                    next.models = self.models.settings();
+                    next.use_model();
                     if next.choices.contains(&self.agent) {
                         next.agent = self.agent.clone();
                     }
-                    history.remember(self.root, &next.name)?;
+                    history.remember(&self.root, &next.name)?;
                     next.notice = tr(
                         "Ready with the latest project files.",
                         "已接上写回后的文件，可以开始下一项任务。",
@@ -604,7 +687,9 @@ impl<'a> Desk<'a> {
             self.poll();
             let area = terminal.draw(|f| self.draw(f))?.area;
             let small = area.width < 60 || area.height < 16;
-            if (self.job.is_some() || self.coach.as_ref().is_some_and(|p| p.waiting()))
+            if (self.job.is_some()
+                || self.models.waiting()
+                || self.coach.as_ref().is_some_and(|p| p.waiting()))
                 && !event::poll(Duration::from_millis(100))?
             {
                 continue;
@@ -651,7 +736,12 @@ impl<'a> Desk<'a> {
                     let Some(hit) = self.controls.hit(m) else {
                         continue;
                     };
-                    if self.language.open() {
+                    if self.models.open() {
+                        let Some(code) = self.models.mouse(hit) else {
+                            continue;
+                        };
+                        code
+                    } else if self.language.open() {
                         let Some(code) = self.language.mouse(hit) else {
                             continue;
                         };
@@ -688,6 +778,7 @@ pub(super) fn demo(access: &mut Access) -> Result<bool> {
         &root,
         &mut Projects::read(Some(root.join(".fon/studio"))),
         access,
+        &mut models::Picker::default(),
         true,
         "",
     )?;
@@ -704,10 +795,13 @@ pub(super) fn open(
     root: &Path,
     history: &mut Projects,
     access: &mut Access,
+    models: &mut models::Picker,
     demo: bool,
     draft: &str,
 ) -> Result<Return> {
     let mut desk = Desk::new(root, *access, history, demo)?;
+    desk.models = models.settings();
+    desk.use_model();
     desk.receive_task(draft, history)?;
     loop {
         if history.remember(root, &desk.name).is_err() {
@@ -715,6 +809,7 @@ pub(super) fn open(
         }
         let exit = session(|term| desk.interact(term, history))?;
         *access = desk.access;
+        *models = desk.models.settings();
         match exit {
             Exit::Quit => return Ok(Return::Quit),
             Exit::Home => {
@@ -744,6 +839,11 @@ pub(super) fn open(
                     return Ok(Return::Quit);
                 }
                 let mut next = Desk::new(root, *access, history, demo)?;
+                if !access.can_request_network {
+                    *models = models::Picker::default();
+                }
+                next.models = models.settings();
+                next.use_model();
                 if desk.name == next.name
                     && desk.stamp == next.stamp
                     && desk.patch == next.patch

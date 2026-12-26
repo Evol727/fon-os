@@ -16,6 +16,153 @@ fn studio() -> Access {
 }
 
 #[test]
+fn protocol_picker_routes_editor_controls_and_reviews_the_exact_endpoint() {
+    use crate::codex::provider::Wire;
+    let root = crate::demo::create_temp_project("protocol-picker").unwrap();
+    let mut history = Projects::default();
+    let mut d = Desk::new(&root, studio(), &history, false).unwrap();
+    d.models = models::Picker::load(Some(root.join(".fon/test-settings")));
+    d.choices = vec![Agent::ChatGpt(root.join("mock-cli")), Agent::Inspect];
+    d.agent = d.choices[0].clone();
+    d.receive_task("keep this draft", &mut history).unwrap();
+    d.key(F(8), &mut history).unwrap();
+    d.key(Char('n'), &mut history).unwrap();
+    d.insert("http://127.0.0.1:9400/v1/chat/completions/");
+    d.key(BackTab, &mut history).unwrap();
+    d.insert("test-model");
+    for (w, h) in [(60, 16), (72, 18), (96, 24)] {
+        let screen = render(&mut d, w, h);
+        for label in [
+            "Responses",
+            "Chat Completions",
+            "Messages",
+            "F6",
+            "Base URL",
+            "API Key",
+            "F7",
+            "F9",
+        ] {
+            assert!(screen.contains(label), "{label} missing from {screen}");
+        }
+        for t in [
+            Target::Key(F(6)),
+            Target::Key(F(7)),
+            Target::Row(3),
+            Target::Row(4),
+            Target::Row(5),
+        ] {
+            assert_eq!(d.controls.hit(d.controls.click(t)), Some(t));
+        }
+    }
+    d.key(F(9), &mut history).unwrap();
+    assert_eq!(d.agent.profile().unwrap().wire, Wire::Chat);
+    assert_eq!(d.page, Page::Consent);
+    let screen = render(&mut d, 132, 38);
+    assert!(screen.contains("http://127.0.0.1:9400/v1/chat/completions"));
+    assert!(screen.contains("Chat Completions") && !screen.contains("/responses"));
+    assert!(screen.contains(tr("mOne converts requests locally", "mOne 在本机转换协议")));
+    d.last_reply = "sensitive previous reply".into();
+    d.include_reply = true;
+    d.key(F(8), &mut history).unwrap();
+    d.key(Char('e'), &mut history).unwrap();
+    d.key(F(6), &mut history).unwrap();
+    d.key(F(9), &mut history).unwrap();
+    assert_eq!(d.agent.profile().unwrap().wire, Wire::Messages);
+    assert!(d.last_reply.is_empty() && !d.include_reply && !d.confirmed_visible);
+    let screen = render(&mut d, 132, 38);
+    assert!(screen.contains("http://127.0.0.1:9400/v1/messages"));
+    assert!(screen.contains("Anthropic Messages"));
+    assert!(!screen.contains("/chat/completions") && screen.contains("keep this draft"));
+    d.key(F(8), &mut history).unwrap();
+    d.key(Char('d'), &mut history).unwrap();
+    d.insert("second");
+    d.key(Tab, &mut history).unwrap();
+    d.insert("/messages");
+    render(&mut d, 60, 16);
+    let hit = d.controls.hit(d.controls.click(Target::Row(4))).unwrap();
+    assert!(d.models.mouse(hit).is_none());
+    d.key(End, &mut history).unwrap();
+    d.key(F(9), &mut history).unwrap();
+    let profile = d.agent.profile().unwrap();
+    assert_eq!(profile.wire, Wire::Chat);
+    assert_eq!(profile.model, "second");
+    assert_eq!(profile.base, "http://127.0.0.1:9400/v1");
+    assert!(d.job.is_none() && d.save.is_none());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn switching_providers_on_consent_rechecks_the_task_and_clears_history() {
+    let root = crate::demo::create_temp_project("model-consent").unwrap();
+    let mut history = Projects::default();
+    let mut d = Desk::new(&root, studio(), &history, false).unwrap();
+    d.models = models::Picker::load(Some(root.join(".fon/test-settings")));
+    d.choices = vec![Agent::ChatGpt(root.join("mock-cli")), Agent::Inspect];
+    d.agent = d.choices[0].clone();
+    d.last_reply = "previous-chat".into();
+    d.include_reply = true;
+    d.receive_task("keep this draft", &mut history).unwrap();
+    assert_eq!(d.page, Page::Consent);
+    let _ = render(&mut d, 124, 34);
+    let open = d.controls.click(Target::Key(F(8)));
+    assert_eq!(d.controls.hit(open), Some(Target::Key(F(8))));
+    d.key(F(8), &mut history).unwrap();
+    d.key(Char('n'), &mut history).unwrap();
+    d.insert("https://example.org/v1");
+    d.key(Tab, &mut history).unwrap();
+    d.insert("fake-key-001");
+    d.key(Tab, &mut history).unwrap();
+    d.insert("vendor/model-a");
+    #[cfg(windows)]
+    d.key(F(4), &mut history).unwrap();
+    for (w, h) in [(60, 16), (140, 41)] {
+        let screen = render(&mut d, w, h);
+        assert!(
+            screen.contains("Base URL")
+                && screen.contains("API Key")
+                && !screen.contains("fake-key")
+        );
+        assert!(!d.confirmed_visible);
+    }
+    d.key(F(9), &mut history).unwrap();
+    assert_eq!(d.page, Page::Consent);
+    assert!(matches!(d.agent, Agent::Custom(..)));
+    assert!(!d.include_reply && d.last_reply.is_empty());
+    assert_eq!(d.prompt, "keep this draft");
+    d.key(Char('y'), &mut history).unwrap();
+    assert!(d.job.is_none() && d.save.is_none());
+    let review = render(&mut d, 124, 34);
+    for s in [
+        "vendor/model-a",
+        "https://example.org/v1/responses",
+        "keep this draft",
+    ] {
+        assert!(review.contains(s), "{review}");
+    }
+    assert!(!review.contains("previous-chat") && !review.contains("fake-key"));
+    d.key(F(8), &mut history).unwrap();
+    d.key(Char('d'), &mut history).unwrap();
+    d.insert("vendor/model-b");
+    d.key(F(9), &mut history).unwrap();
+    assert_eq!(d.agent.profile().unwrap().model, "vendor/model-b");
+    d.key(F(8), &mut history).unwrap();
+    d.key(Up, &mut history).unwrap();
+    d.key(Enter, &mut history).unwrap();
+    assert_eq!(d.agent.profile().unwrap().model, "vendor/model-a");
+    d.key(F(8), &mut history).unwrap();
+    d.key(Home, &mut history).unwrap();
+    d.key(Enter, &mut history).unwrap();
+    assert!(matches!(d.agent, Agent::ChatGpt(_)));
+    d.key(F(8), &mut history).unwrap();
+    d.key(Char('n'), &mut history).unwrap();
+    d.key(F(3), &mut history).unwrap();
+    assert!(!d.models.open() && !d.access.can_request_network);
+    d.key(F(8), &mut history).unwrap();
+    assert!(!d.models.open() && d.agent == Agent::Inspect && d.job.is_none());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn consent_sections_and_actions_stay_in_sync_after_resize() {
     let root = crate::demo::create_temp_project("consent-layout").unwrap();
     let mut history = Projects::default();

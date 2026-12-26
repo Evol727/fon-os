@@ -1,5 +1,5 @@
-//! Fixed-destination HTTPS transport. The F10 question and the isolated
-//! Codex bridge have separate payload policies and share this credential boundary.
+//! F10 and the isolated bridge use a fixed HTTPS destination. The custom
+//! provider adapter shares only the clean curl process and bounded pipe I/O.
 use crate::{Result, tr};
 use serde_json::{Value, json};
 use std::{
@@ -39,7 +39,7 @@ pub fn available() -> bool {
     curl_path().is_some() && env::var_os(KEY_ENV).is_some_and(|v| !v.is_empty())
 }
 
-fn curl() -> Result<Command> {
+pub(crate) fn system_curl() -> Result<Command> {
     let path = curl_path().ok_or(tr(
         "System curl not found. Check your OS installation.",
         "未找到系统自带的 curl，请检查系统安装。",
@@ -52,10 +52,15 @@ fn curl() -> Result<Command> {
         "SystemRoot",
         path.ancestors().nth(2).expect("System32 parent"),
     );
+    cmd.arg("--disable");
+    Ok(cmd)
+}
+
+fn curl() -> Result<Command> {
+    let mut cmd = system_curl()?;
     // --disable must come first. Neither caller-controlled text nor the key
     // appears on the command line. The last three stdout bytes are HTTP status.
     cmd.args([
-        "--disable",
         "--silent",
         "--proto",
         "=https",
@@ -209,6 +214,53 @@ pub struct Request {
 }
 
 impl Request {
+    // The URL must be validated by the caller. Use only the supplied endpoint
+    // and stdin headers, never curl defaults, proxies or a redirect target.
+    pub(crate) fn provider(
+        endpoint: &str,
+        config: String,
+        limit: usize,
+        timeout: u64,
+    ) -> Result<Self> {
+        let mut cmd = system_curl()?;
+        let proto = if endpoint.starts_with("http://") {
+            "=http"
+        } else {
+            "=https"
+        };
+        cmd.args([
+            "--silent",
+            "--globoff",
+            "--proto",
+            proto,
+            "--http1.1",
+            "--proxy",
+            "",
+            "--noproxy",
+            "*",
+            "--no-location",
+            "--max-redirs",
+            "0",
+            "--retry",
+            "0",
+            "--connect-timeout",
+            "15",
+            "--max-time",
+            &timeout.to_string(),
+            "--max-filesize",
+        ])
+        .arg(limit.to_string())
+        .args([
+            "--write-out",
+            "%{http_code}",
+            "--config",
+            "-",
+            "--url",
+            endpoint,
+        ]);
+        Self::bounded(cmd, config, limit)
+    }
+
     pub fn start(input: &str) -> Result<Self> {
         if crate::protection::sensitive_text(input) {
             return Err(tr(
@@ -221,7 +273,11 @@ impl Request {
         Self::spawn(curl()?, config(input, &key)?)
     }
 
-    fn spawn(mut cmd: Command, config: String) -> Result<Self> {
+    fn spawn(cmd: Command, config: String) -> Result<Self> {
+        Self::bounded(cmd, config, OUTPUT_LIMIT)
+    }
+
+    fn bounded(mut cmd: Command, config: String, limit: usize) -> Result<Self> {
         let started = Instant::now();
         let child = cmd
             .stdin(Stdio::piped())
@@ -246,8 +302,7 @@ impl Request {
                 let mut response = Vec::new();
                 // Three status bytes plus one overflow byte. Don't rely on a
                 // Content-Length header or a particular curl version for the cap.
-                rx.take((OUTPUT_LIMIT + 4) as u64)
-                    .read_to_end(&mut response)?;
+                rx.take((limit + 4) as u64).read_to_end(&mut response)?;
                 Ok(response)
             })
             .map_err(|_| failed())?;
@@ -272,6 +327,10 @@ impl Request {
             self.stop();
             return Err(timeout().into());
         }
+        self.read_pipes()
+    }
+
+    pub(crate) fn read_pipes(&mut self) -> Result<Option<Vec<u8>>> {
         let Some(status) = self.child.try_wait().map_err(|_| failed())? else {
             return Ok(None);
         };

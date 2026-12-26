@@ -46,7 +46,7 @@ struct Request {
 impl Job {
     pub fn start(desk: &Desk) -> Result<(Self, Save)> {
         let name = &desk.name;
-        let root = desk.root;
+        let root = &desk.root;
         let task = desk.current()?;
         crate::snapshot::verify(root, &task.base)?;
         if task.patch(None)? != desk.patch {
@@ -57,7 +57,7 @@ impl Job {
             .into());
         }
         let save = match &desk.agent {
-            Agent::ChatGpt(path) | Agent::Isolated(path) => {
+            Agent::ChatGpt(path) | Agent::Custom(path, _) | Agent::Isolated(path) => {
                 if !task.native() && !desk.patch.is_empty() {
                     crate::snapshot::check_edits(&task.work(), &desk.patch)?;
                 }
@@ -66,7 +66,7 @@ impl Job {
                 {
                     return Err(tr("Offline lock enabled.", "已锁定离线。").into());
                 }
-                let local = matches!(desk.agent, Agent::ChatGpt(_));
+                let local = !matches!(desk.agent, Agent::Isolated(_));
                 let current = if local {
                     agent::local_codex()
                 } else {
@@ -86,7 +86,12 @@ impl Job {
                     )
                     .into());
                 }
-                Save::before_agent(root, name, if local { "codex-chatgpt" } else { "codex" })?
+                let label = match desk.agent {
+                    Agent::Custom(..) => "codex-custom",
+                    Agent::ChatGpt(_) => "codex-chatgpt",
+                    _ => "codex",
+                };
+                Save::before_agent(root, name, label)?
             }
             Agent::Demo => Save::before_demo(root, name)?,
             Agent::Inspect => Save::quick(root, name)?,
@@ -153,11 +158,19 @@ impl Request {
     fn execute(self, tx: &SyncSender<&'static str>, stop: &Arc<AtomicBool>) -> Result<Outcome> {
         let demo = matches!(self.work, Agent::Demo);
         let summary = match self.work {
-            Agent::ChatGpt(cli) => {
+            Agent::ChatGpt(ref cli) | Agent::Custom(ref cli, _) => {
                 let Policy::Sandbox(timeout) = self.policy else {
                     return Err("Offline checks required".into());
                 };
-                codex::local::run(&self.task, &cli, self.prompt, timeout, tx, stop)?
+                codex::local::run(
+                    &self.task,
+                    cli,
+                    self.work.profile(),
+                    self.prompt,
+                    timeout,
+                    tx,
+                    stop,
+                )?
             }
             Agent::Isolated(cli) => {
                 codex::bridge::run(&self.task, &cli, self.prompt, self.policy, tx, stop)?

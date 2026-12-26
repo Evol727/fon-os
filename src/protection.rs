@@ -39,6 +39,7 @@ pub fn sensitive(name: &str) -> bool {
             | "id_ecdsa_sk"
             | "application_default_credentials.json"
             | "auth.json"
+            | "model-profiles.json"
             | "hosts.yml"
     ) || [
         ".env",

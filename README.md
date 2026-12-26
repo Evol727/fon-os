@@ -6,32 +6,56 @@
 
 Type “Add a search button to the mOne toolbar.” Studio finds matching local projects as you type. Check the path and let your coding assistant work in a copy. You can review the diff, try another approach or restore an earlier save.
 
-[简体中文](README.zh-CN.md) · [Windows x64](https://github.com/Evol727/mOne/releases/download/v0.2.1/mOne-v0.2.1-windows-x86_64.zip) · [Linux x64](https://github.com/Evol727/mOne/releases/download/v0.2.1/mOne-v0.2.1-linux-x86_64.tar.gz) · [Release notes](https://github.com/Evol727/mOne/releases/tag/v0.2.1) · [Feedback](https://github.com/Evol727/mOne/issues)
+[简体中文](README.zh-CN.md) · [Windows x64](https://github.com/Evol727/mOne/releases/download/v0.3.0/mOne-v0.3.0-windows-x86_64.zip) · [Linux x64](https://github.com/Evol727/mOne/releases/download/v0.3.0/mOne-v0.3.0-linux-x86_64.tar.gz) · [Release notes](https://github.com/Evol727/mOne/releases/tag/v0.3.0) · [Feedback](https://github.com/Evol727/mOne/issues)
 
-![Studio matching a task to a local project](docs/studio.png)
+![mOne Studio on Windows](docs/desktop.png)
 
-**Upgrading to v0.2.1** · Fon OS is now mOne. Extract the release to a fresh folder and update shortcuts or scripts to use `mOne.exe` on Windows or `mOne` on Linux. Keep your existing `.fon` folders, settings and `FON_*` variables. [Verify the download](https://github.com/Evol727/mOne/releases/download/v0.2.1/SHA256SUMS).
+**Windows desktop** · Extract the full ZIP to a fresh folder and keep the adjacent `desktop` directory. Double-click `mOne.exe`. Requires Microsoft Edge WebView2 Runtime and .NET Framework 4.6.2 or later. Keep existing `.fon` folders and settings. [Verify the download](https://github.com/Evol727/mOne/releases/download/v0.3.0/SHA256SUMS).
 
 ## Start in Studio
 
-Extract the entire Windows archive and open `mOne.exe`. On Linux, install bubblewrap and run `./mOne studio`. Build from source with `cargo run --locked --release -- studio`. No AI account is needed for local file saves, restores or the demo.
+1. Type a task, then select a matching project or open a folder in the sidebar. Pin favorites for quick access.
+2. Click the layers icon to choose ChatGPT or connect a model. Enter the base URL and key. **Find models** fills a blank ID for a single result or shows a searchable list. Manual entry is also available.
+3. Click the blue arrow to review the project, program, model, permissions and request. Approve one turn. Review changes in the copy before choosing whether to apply them, refine the work or restore a save.
+4. Try the **Lab** demo without an account. Use the top right control to lock offline until restart. Settings at the bottom of the sidebar includes the language picker.
+
+### Terminal Studio
+
+Run `mOne.exe studio --terminal` on Windows. On Linux, install bubblewrap and run `./mOne studio`. Build the terminal edition with `cargo run --locked --release -- studio --terminal`. To build the desktop edition, run `.\scripts\package.ps1 -Preview` in PowerShell 7.4+ on Windows. The first desktop build downloads and verifies a pinned WebView2 SDK from NuGet. The keyboard shortcuts below apply to the terminal interface.
 
 Press **Tab** for Projects. Try **D → Enter** for a scripted shipping edit, then **C → Enter** to add a test. **V** shows the diff. **D → Y** restores the files from before the last turn in a new copy. The demo uses a temporary project and checks source text only.
 
 1. Type a task such as “Add a button to mOne” on startup. Check the suggested project below your draft. Press **Enter** for a clear match, or choose with **↑ ↓** or a click if several projects match or the request is unclear. A project name alone opens that project. An empty prompt continues the most recent one.
-2. Studio selects **Codex · ChatGPT login** when a local CLI is available. Review the project location, task and permissions, then press **Y** to allow one turn. If a copy has pending edits, review them and press **C** to continue with your draft. mOne saves your work and checks the login before sending the task.
+2. Studio starts with **Codex · ChatGPT login** when a local CLI is available. Use **F8** to choose a model and API. Review the project location, task and permissions, then press **Y** to allow one turn. If a copy has pending edits, review them and press **C** to continue with your draft. mOne saves your work before sending the task.
 3. Follow live events. **Esc** requests a stop. **F3** also locks Studio offline until exit. **L** shows check output. Recognized Cargo, Node or Python checks run offline and discard their edits. A whitespace-only check means no project tests ran.
 4. Review the full diff with **V**, refine with **C** or restore with **D**. If a turn fails, **C** reopens your draft. **Enter → Y** applies all accumulated changes to the original without committing. Press **C** after applying to start the next task with the updated files. File restores do not rewind conversations.
 
-Install [Codex](https://developers.openai.com/codex/cli/) and [sign in with ChatGPT](https://developers.openai.com/codex/auth). Windows prioritizes the desktop app’s bundled CLI, then a native `codex.exe` on PATH. Complete the Codex Windows sandbox setup first. Linux uses `codex` on PATH. **F1** on Home shows the CLI location. Check the same executable with `codex login status` if sign-in fails.
+Install [Codex](https://developers.openai.com/codex/cli/) and [sign in with ChatGPT](https://developers.openai.com/codex/auth) for the default mode, or connect your own provider. Windows prioritizes the desktop app’s bundled CLI, then a native `codex.exe` on PATH. Complete the Codex Windows sandbox setup first. Linux uses `codex` on PATH. **F1** on Home shows the CLI location. Check the same executable with `codex login status` if sign-in fails.
+
+### Bring your own model to Codex
+
+On Home, in the task editor or during approval, press **F8 → N**. Paste a complete endpoint for automatic format detection, or enter a base such as `https://api.example.com/v1` and use **F6** or the format selector. Press **Tab** to enter the API key. Local loopback services can use HTTP and may accept an empty key.
+
+Press **F7** to find models, or press **Enter** in the key field with a blank model ID. mOne sends the key to the provider's `/models` endpoint without any code or task content. A single result fills a blank ID. For multiple results, type to filter and press **Enter** to select. **Esc** cancels or goes back. The provider's list cannot verify tool support or the actual model behind an alias. You can also use **Tab** to enter an ID manually. **F9** saves and selects the profile without sending a request.
+
+| Endpoint suffix | F6 format | Connection |
+| --- | --- | --- |
+| `/responses` | Responses | Codex connects directly |
+| `/chat/completions` | Chat Completions | Local conversion with Bearer authentication |
+| `/messages` | Anthropic Messages | Local conversion with x-api-key |
+
+Choose a model with tool support. Both conversion modes use system curl and [adapted CC Switch code](docs/CC-Switch-MIT.md). No CC Switch installation is required. Review the destination before pressing **Y**. mOne buffers and validates each upstream reply before handing tool calls to Codex.
+
+Press **F8** and select another model or ChatGPT with Enter. **E** edits the profile, **D** adds another model on the same API and **Del** removes a profile. A different URL needs a fresh key. Windows encrypts the key for the current user by default. Press **F4** while editing for session-only use. Linux keeps keys in memory for this session. Studio remembers your selection without modifying global Codex or CC Switch settings.
 
 | F7 mode | Requirements | Where it runs |
 | --- | --- | --- |
 | Codex · ChatGPT login | Local CLI and ChatGPT allowance | Temporary checkout outside mOne’s sandbox. Codex governs access to local files. |
+| Custom model | Local CLI and the provider selected in F8 | Same local Codex tools and permissions. Provider rates apply. |
 | Codex · mOne sandbox (API) | Separately billed API key and isolation tools | Temporary checkout. Offline commands and a host model connector. |
 | Offline checks | No AI account | Local checks in a disposable copy |
 
-Only open trusted projects. Code and command output may reach OpenAI in either online mode. Remove private data first. A failed turn never switches providers. **F6** starts fresh or includes up to 2,000 characters of the previous reply from this Studio session. Selecting another assistant clears that context and keeps the draft. To fork an existing project chat use **F1 Advanced → F7**.
+Only open trusted projects. Code and command output may reach OpenAI or your selected provider. Remove private data first. A failed turn never switches providers. **F6** starts fresh or includes up to 2,000 characters of the previous reply from this Studio session. Selecting another assistant clears that context and keeps the draft. To fork an existing project chat use **F1 Advanced → F7**.
 
 ### Optional mOne sandbox (API)
 
@@ -125,7 +149,7 @@ mOne --sandbox compare --json A B -- grep hello result.txt
 - Windows PowerShell can report `C:\` as its location in an AppContainer. Use `[Environment]::CurrentDirectory` for the process working directory and `[IO.File]::ReadAllText('filename')` to read a file relative to it.
 - Isolation covers `run`, `agent`, `compare`, dashboard checks and assistant launches. Setup failures stop execution. Tools run offline with closed stdin and a minimal environment including `FON_TASK`, `FON_BASE` and, for assistants, `FON_SAVE`. Tools requiring login, interactive input, network or host caches may fail.
 - Each command gets a temporary checkout. mOne imports a patch into the selected copy only after a successful exit and validation. Failure, cancellation, links, reserved paths or a conflicting workspace edit stop import. Applying changes to the original is separate.
-- **Protected paths** include `.env`, `.env.*`, `.ssh`, `.aws`, `.npmrc`, credential files and common key extensions such as `.pem`, `.key` and `.pfx`, even when tracked. See the [case-insensitive name rules](https://github.com/Evol727/mOne/blob/v0.2.1/src/protection.rs). The checkout also excludes `.git` and new ignored files. Returning protected files or changing any `.gitignore` or `.gitattributes` rejects the entire patch. Git filter attributes and rule files totaling over 8 MiB are unsupported.
+- **Protected paths** include `.env`, `.env.*`, `.ssh`, `.aws`, `.npmrc`, credential files and common key extensions such as `.pem`, `.key` and `.pfx`, even when tracked. See the [case-insensitive name rules](https://github.com/Evol727/mOne/blob/v0.3.0/src/protection.rs). The checkout also excludes `.git` and new ignored files. Returning protected files or changing any `.gitignore` or `.gitattributes` rejects the entire patch. Git filter attributes and rule files totaling over 8 MiB are unsupported.
 - **Each sandbox command gets 300 seconds** from launch. Use `--timeout 60` before the subcommand to enable isolation and set a limit, or set `FON_TIMEOUT_SECS` for sandbox sessions. Values must be whole seconds from 1 to 86400. The flag takes precedence. Timeout stops the command, discards edits and returns 124. Comparisons record 124 for that row and continue. Host commands and Git preparation are outside this timer.
 - Protection matches names only. Secrets embedded in other files or passed as arguments can still reach a command. Local copies, saves and diffs can contain sensitive files. Keep credentials out of the project. Abruptly killing mOne may leave a temporary checkout on disk.
 - Use trusted repositories, Git configuration and system tools. mOne runs its own Git operations on the host. System resources accessible to applications may remain visible. There are no comprehensive CPU, memory or disk quotas. Sandbox output is text capped at 64 KiB per stream. The sandboxed demo checks source text only.

@@ -64,6 +64,7 @@ if ((Get-FileHash -LiteralPath $windows).Hash -ne (Get-FileHash -LiteralPath $ex
     throw 'The staged program differs from the build.'
 }
 & (Join-Path $PSScriptRoot 'set-icon.ps1') -Executable $exe
+& (Join-Path $PSScriptRoot 'build-desktop.ps1') -Stage $stage
 if ((& $exe --version) -cne "mOne $version") { throw 'Invalid packaged program.' }
 $help = & $exe --help
 foreach ($command in 'studio','share','context') {
