@@ -1,8 +1,8 @@
-name: Release packages
+name: Publish mOne v0.3.0
 
 on:
-  release:
-    types: [published]
+  push:
+    branches: ['publish/v0.3.0']
 
 permissions:
   contents: read
@@ -22,12 +22,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
-      TAG: ${{ github.event.release.tag_name }}
+      TAG: v0.3.0
       TARGET: ${{ matrix.target }}
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 9dd9c758b1252e3b24650849fca7d09a3dd70e19
           persist-credentials: false
       - run: rustup target add ${{ matrix.target }}
       - run: cargo build --locked --release --target ${{ matrix.target }}
@@ -82,13 +83,40 @@ jobs:
           pattern: mOne-*
           merge-multiple: true
           path: packages
-      - name: Attach both archives and their checksums to the published release
+      - name: Publish the verified main commit and both packages
         working-directory: packages
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: v0.3.0
         run: |
           win="mOne-$TAG-windows-x86_64.zip"
           linux="mOne-$TAG-linux-x86_64.tar.gz"
           sha256sum "$win" "$linux" > SHA256SUMS
-          gh release upload "$TAG" "$win" "$linux" SHA256SUMS --repo "$GITHUB_REPOSITORY"
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "Evol727/mOne"
+          target="9dd9c758b1252e3b24650849fca7d09a3dd70e19"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$target"
+          unzip -Z1 "$win" | tr "\\" "/" > files.txt
+          for f in mOne.exe desktop/mOne.Desktop.exe desktop/WebView2Loader.dll desktop/Microsoft.Web.WebView2.Core.dll desktop/Microsoft.Web.WebView2.WinForms.dll linux/mOne; do
+            grep -Fxq "$f" files.txt
+          done
+          tar -tzf "$linux" > linux-files.txt
+          grep -Fxq mOne linux-files.txt
+          cat > notes.md <<'MONE_NOTES'
+          ## mOne 桌面版
+
+          完整解压 Windows ZIP，保留同目录下的 `desktop` 文件夹，双击 **mOne.exe**。需要 Microsoft Edge WebView2 运行时和 .NET Framework 4.6.2 或更高版本。
+
+          - 打开后直接说需求，mOne 在本机匹配已有项目。左栏可以切换项目、模型和运行方式。
+          - 使用原有的 ChatGPT 登录，或接入自己的 API。点「检测模型」获取服务商提供的模型列表，也可手动输入模型 ID。支持 Responses、Chat Completions 和 Anthropic Messages。
+          - 先在副本里改，查看差异后再决定是否写回。点击「实验室」即可离线体验，无需账号。
+
+          [中文说明](https://github.com/Evol727/mOne/blob/v0.3.0/README.zh-CN.md) · [English guide](https://github.com/Evol727/mOne/blob/v0.3.0/README.md)
+
+          ## mOne Desktop
+
+          Extract the entire Windows ZIP and open **mOne.exe**. Keep the `desktop` folder beside it. The new mouse-driven workspace includes local project matching, model discovery, review and restore. Try the offline demo from the sidebar. Windows requires WebView2 Runtime and .NET Framework 4.6.2 or later. Linux retains the terminal interface. Windows users can also run `mOne.exe studio --terminal`.
+
+          Verify both archives with **SHA256SUMS**.
+          MONE_NOTES
+          gh release create "$TAG" "$win" "$linux" SHA256SUMS --target "$target" --repo "$GITHUB_REPOSITORY" --title "mOne v0.3.0 · Windows 桌面工作台" --notes-file notes.md --latest
